@@ -1,111 +1,111 @@
-# hermes-agent vs openclaw 深度解读与对比
+# hermes-agent vs openclaw: Deep Dive & Comparison
 
-> 产出时间：2026-04-15（覆盖 **hermes v0.9.0** / **openclaw 2026.4.15-beta.1**）
-> 前次版本：2026-04-13（v0.8.0 / 2026.3.2），已归档在 git 历史
-> 报告拆分：
-> - **本文档**：执行摘要、关键定位（摘要）、横向对比矩阵、专题深度、打分、**版本演化对比**、场景建议、开放问题
-> - **[hermes-deep-dive.md](hermes-deep-dive.md)**：hermes-agent 完整深度解读（§1.1–1.19，含 v0.9.0 新增）
-> - **[openclaw-deep-dive.md](openclaw-deep-dive.md)**：openclaw 完整深度解读（§2.1–2.19，含 2026.4.x 新增）
+> Published: 2026-04-15 (covers **hermes v0.9.0** / **openclaw 2026.4.15-beta.1**)
+> Previous edition: 2026-04-13 (v0.8.0 / 2026.3.2), archived in git history
+> Report structure:
+> - **This document**: executive summary, key-positioning summaries, comparison matrix, deep-dive topics, scoring, **version evolution**, scenario recommendations, open questions
+> - **[hermes-deep-dive.md](hermes-deep-dive.md)**: full hermes-agent deep dive (§1.1–1.19, including v0.9.0 additions)
+> - **[openclaw-deep-dive.md](openclaw-deep-dive.md)**: full openclaw deep dive (§2.1–2.19, including 2026.4.x additions)
 >
-> 所有非显然断言都追溯到 `file:line`。hermes 引用使用仓库相对路径 Markdown 链接；openclaw 不在当前 workspace，引用以完整路径标注。
+> Every non-obvious claim traces back to a `file:line`. hermes references use repo-relative markdown links; openclaw is outside the current workspace so references are full paths.
 
 ---
 
-## 0. 执行摘要
+## 0. Executive Summary
 
-**hermes-agent** 是 Nous Research 出品的 "自改进" Python agent：单体 `AIAgent` 类 9,800+ 行、主循环自建 90 轮 tool-calling 循环、带 **4 breakpoint 的 Anthropic prompt-caching**、**nudge-based 后台技能/记忆合成**（fork 出第二个 AIAgent 在守护线程里跑）、**8 个可插拔记忆后端**（Honcho / Hindsight / RetainDB / Holographic HRR / 等）、**20+ 个消息平台适配器**在同一 Python 进程里跑、**MCP + ACP** 两种外部协议原生支持、真正可插的 **Atropos RL 环境 + Tinker LoRA 训练器**。**当前 v0.9.0 (v2026.4.13)**，[run_agent.py](run_agent.py) 10,829 行。**v0.9.0 方向是产品化**：新 **FastAPI + React Web Dashboard** 带 OAuth 管理、**`ContextEngine` ABC** 把压缩器抽象成插件（god class 的第一个插件化让步）、独立 `error_classifier.py` + `rate_limit_tracker.py`、BlueBubbles/Weixin/WeCom callback 平台、Arcee AI/Kimi-CN/Xiaomi MiMo/Mistral Voxtral 新 provider、Matrix 切 `mautrix[encryption]` + 异步 DB、集中化 skills index（GitHub API 调用 23+→0）。当前指向"研究者的单兵 agent 实验床 → 可部署产品"的过渡期。
+**hermes-agent** is Nous Research's "self-improving" Python agent: a monolithic `AIAgent` class of 9,800+ lines, a self-built 90-iteration tool-calling loop, **Anthropic prompt-caching with 4 breakpoints**, **nudge-based background skill/memory synthesis** (forking a second AIAgent on a daemon thread), **8 pluggable memory backends** (Honcho / Hindsight / RetainDB / Holographic HRR / …), **20+ messaging platform adapters** running in the same Python process, **native MCP + ACP** dual-protocol support, and a truly pluggable **Atropos RL environment + Tinker LoRA trainer**. **Currently v0.9.0 (v2026.4.13)**, with [run_agent.py](run_agent.py) at 10,829 lines. **v0.9.0's direction is productization**: a new **FastAPI + React Web Dashboard** with OAuth management, a **`ContextEngine` ABC** that abstracts the compressor into a plugin (the first plugin-architecture concession from the god class), standalone `error_classifier.py` + `rate_limit_tracker.py`, BlueBubbles/Weixin/WeCom callback platforms, new Arcee AI/Kimi-CN/Xiaomi MiMo/Mistral Voxtral providers, Matrix migrated to `mautrix[encryption]` + async DB, and a centralized skills index (GitHub API calls 23+ → 0). Currently transitioning from "researcher's solo experiment bed" toward "something deployable".
 
-**openclaw** 是 TypeScript/ESM、单进程多子系统 (gateway + pi agent + channels + node-host) 的本地控制面助手，基于 Mario Zechner 的 `@mariozechner/pi-agent-core`/`pi-ai`/`pi-coding-agent` 闭源 SDK，主循环**不自建**——`activeSession.prompt()` 一行触发，OpenClaw 层负责给 `agent.streamFn` 套一摞中间件（cacheTrace、num_ctx、drop-thinking、sanitize-tool-id、downgrade-openai-function-call），并通过 hook 系统在外部插入行为。靠 **gateway WebSocket 控制面 + 多设备 node RPC**（macOS / iOS / Android 三套原生 App 共用同一 `GatewayProtocol`）把 "家用多设备 AI 助手"做成了一等形态，**21+ 消息通道**作为插件、**sqlite-vec 与 LanceDB 两套向量记忆后端**、**48 小时供应链延迟保护** + **自研 lint 守卫**。**当前 `2026.4.15-beta.1`**，6 周 14,870+ commits。**2026.4.x 的最大新增是 Dreaming**——三相后台记忆整合（light 6h / deep 24h / REM 周末 + recovery 子模式，健康分 < 0.35 自动回填），这是 openclaw 第一次长出真正的自改进回路；配套 **Active Memory 插件** 把记忆子 agent 从"可选工具"变成"主回复前置阶段"；**Plugin manifest-driven activation** 重构把 extensions 从 ~41 目录拆成 **106 插件包**；LanceDB 云存储开口子给多设备共享记忆；macOS MLX Talk Mode 本地 STT/TTS；8+ 条安全硬化（Matrix 配对隔离 / webchat `file://` 拒收 / constant-time MCP auth）。当前指向"多设备家庭 / 多用户长期陪伴"且开始朝"主动消化经验"进化。
+**openclaw** is a TypeScript/ESM single-process multi-subsystem (gateway + pi agent + channels + node-host) local control-plane assistant built on Mario Zechner's closed-source `@mariozechner/pi-agent-core`/`pi-ai`/`pi-coding-agent` SDKs. It **does not build its own main loop** — one call to `activeSession.prompt()` triggers the work; OpenClaw layers middleware onto `agent.streamFn` (cacheTrace, num_ctx, drop-thinking, sanitize-tool-id, downgrade-openai-function-call) and injects behavior via a rich hook system. With a **gateway WebSocket control plane + multi-device Node RPC** (macOS / iOS / Android native apps sharing a single `GatewayProtocol`), it makes "home multi-device AI assistant" a first-class form factor; **21+ messaging channels as plugins**, **sqlite-vec and LanceDB vector memory backends**, **48-hour supply-chain delay protection** + **custom lint guards**. **Currently `2026.4.15-beta.1`**, 14,870+ commits in the last 6 weeks. **The biggest 2026.4.x addition is Dreaming** — three-phase background memory consolidation (light 6h / deep 24h / REM weekly + recovery mode that auto-backfills when the health score drops below 0.35). This is openclaw's first true self-improvement loop. Paired with the **Active Memory plugin** that promotes the memory sub-agent from "optional tool" to "default pre-reply stage"; **plugin manifest-driven activation** refactor split extensions from ~41 directories into **106 plugin packages**; LanceDB cloud storage opens the door to multi-device shared memory; macOS MLX Talk Mode for local STT/TTS; 8+ security hardening fixes (Matrix pairing isolation / webchat `file://` rejection / constant-time MCP auth). Currently positioned for "multi-device family / long-term user companionship" and is beginning to evolve toward "actively digesting experience".
 
-**一句话定论**：
-> 想要一个可以自己修改自己、并且全代码可 diff 的研究型 agent 底座 → **选 hermes-agent**；想要一个能在 iPhone + Mac + 安卓上永远在线、带设备硬件调用、**并且会在你睡觉时整合自己经验**的家用 AI 助手 → **选 openclaw**。
+**Bottom line**:
+> Want an agent foundation you can self-modify and diff end-to-end as a researcher → **pick hermes-agent**. Want a home AI assistant that stays alive on iPhone + Mac + Android, drives device hardware, **and consolidates its own experience while you sleep** → **pick openclaw**.
 
-**最大版本间语义变化**：openclaw 引入 Dreaming 让「自改进回路」不再是 hermes 独有；hermes v0.9.0 引入 Web Dashboard + ContextEngine ABC 标志着 god-class 向插件化让步的开始。详见 §6 版本演化对比。
-
----
-
-## 1. hermes-agent 关键定位（摘要）
-
-> **完整深度解读见 [hermes-deep-dive.md](hermes-deep-dive.md)（§1.1–1.19，含 v0.9.0 全量增量）**。本节只摘关键定位与 v0.9.0 最大变化。
-
-- **形态**：Python ≥3.11、单体 god-class `AIAgent`（[run_agent.py](run_agent.py) **10,829 行 @ v0.9.0**）、主循环自建 90 轮 tool loop + `IterationBudget` + preflight 3-pass compression
-- **模型接入**：4 种 API mode（chat_completions / codex_responses / anthropic_messages / 第三方 anthropic-compat）、provider alias、HTTP 402 auto failover、**v0.9.0 起扁平 `CANONICAL_PROVIDERS` 单源**（tier 系统被移除）、18 种非原生 tool-call 解析器
-- **记忆**：builtin `MEMORY.md`/`USER.md` + 8 个可插后端（Honcho / Hindsight / RetainDB / OpenViking / **Holographic HRR** / Byterover / Mem0 / Supermemory），`<memory-context>` fence 防注入，`MemoryManager` **只允许 1 个外部 provider**（防 tool schema 膨胀）
-- **自改进**：**Nudge-based 后台 review agent fork**（每 10 tool iter / 每 N user turn 在 daemon thread spawn 新 `AIAgent`，共享 `_memory_store`，调 `skill_manage`/`memory` 工具写 `~/.hermes/skills/` 和 `MEMORY.md`）+ 独立 RL 路径（`[rl]` extra = Atropos env + Tinker LoRA trainer，但训练出来的权重不会自动回灌主 agent）
-- **网关 / 消息**：单进程 `GatewayRunner` 同 asyncio event loop 驱动 **20+ 平台适配器**（36K+ LOC），统一 `build_session_key` + PII SHA256 hash
-- **缓存工程**：4 breakpoint Anthropic `cache_control`（system + last 3）+ **bit-精确 system prompt 从 SessionDB 恢复** + tool_call arguments `json.dumps(sort_keys=True, separators=(",",":"))` 规范化——为 llama.cpp/vLLM/Ollama 本地 KV-cache 命中
-- **协议扩展**：**MCP client + server** + **ACP 适配器** 双协议栈
-- **v0.9.0 最大新增**（详见 [hermes-deep-dive.md §1.19](hermes-deep-dive.md#119-v090-新增与变更2026-04-08--2026-04-13)）：
-  1. **[web/](web/) + [hermes_cli/web_server.py](hermes_cli/web_server.py) 1,854 行**——FastAPI + React Dashboard（Status/Config/Sessions/Skills/Cron/Logs/Analytics/Env）+ OAuth 流管理（Anthropic PKCE / Nous Portal device-code / Codex）+ `hermes web` 子命令
-  2. **[agent/context_engine.py](agent/context_engine.py) ABC**——把 `ContextCompressor` 抽象成插件接口，选型由 `context.engine` config 驱动，第三方可 drop 到 `plugins/context_engine/<name>/`；**这是 god class 朝插件化走的第一个结构性让步**
-  3. **[agent/error_classifier.py](agent/error_classifier.py) 809 行** + **[agent/rate_limit_tracker.py](agent/rate_limit_tracker.py) 246 行**——retry / failover 架构独立模块化
-  4. **新平台**：[gateway/platforms/bluebubbles.py](gateway/platforms/bluebubbles.py) 926 行（iMessage）、[gateway/platforms/weixin.py](gateway/platforms/weixin.py)（微信个人）、[gateway/platforms/wecom_callback.py](gateway/platforms/wecom_callback.py) + `wecom_crypto.py`
-  5. **新 provider**：Arcee AI / Kimi-Coding-CN / Xiaomi MiMo（`mimo-v2-pro` 1M / `mimo-v2-omni` 256K 多模态）/ Mistral Voxtral STT+TTS
-  6. **Matrix 基础设施换血**：`matrix-nio[e2e]` → `mautrix[encryption]` + `aiosqlite` + `asyncpg`——异步 DB + E2E 更稳（仍 Linux-only via `sys_platform == 'linux'` 门闸）
-  7. **集中化 Skills Index**：`scripts/build_skills_index.py` + `.github/workflows/skills-index.yml` CI 每日 crawl——搜索 GitHub API 调用 **23+ → 0**，安装发现 **6 → 0**
-  8. **运维**：`hermes backup --quick` + `/snapshot` + SQLite WAL-safe 快照、`hermes logs --component` 粒度过滤、session_id 注入每行日志
-  9. **新 extras**：`[web]`（fastapi + uvicorn）、`[mistral]`（mistralai）、`[termux]`（Android 精简）
-  10. **死代码清理 1,784 行** (`8d023e43`)、`run_agent.py` 10,497 → **10,829** (+332)
+**Biggest inter-version semantic shift**: openclaw's Dreaming ends hermes's monopoly on "self-improvement loops"; hermes v0.9.0's Web Dashboard + ContextEngine ABC marks the god class's first concession toward plugin architecture. See §6 for the version-evolution breakdown.
 
 ---
 
-## 2. openclaw 关键定位（摘要）
+## 1. hermes-agent Key Positioning (summary)
 
-> **完整深度解读见 [openclaw-deep-dive.md](openclaw-deep-dive.md)（§2.1–2.19，含 2026.4.x 全量增量）**。本节只摘关键定位与 2026.4.x 最大变化。
+> **Full deep dive lives at [hermes-deep-dive.md](hermes-deep-dive.md) (§1.1–1.19, with the entire v0.9.0 delta)**. This section only surfaces the key positioning and the biggest v0.9.0 changes.
 
-- **形态**：TypeScript/ESM、Node ≥22.12、pnpm@10.23.0、`tsdown` 构建、`oxlint + oxfmt` + `vitest` 7 套 config——单进程承载 gateway / agent runner / TUI / CLI / channels
-- **Agent 核心闭源**：基于 `@mariozechner/pi-agent-core@0.55.3` + `pi-coding-agent` + `pi-ai`，主循环不自建、一行 `await abortable(activeSession.prompt(...))` 触发；OpenClaw 层通过**替换并包装 `activeSession.agent.streamFn`**（`streamSimple` / `createOllamaStreamFn` / `createOpenAIWebSocketStreamFn`，再叠 `cacheTrace.wrapStreamFn` → `wrapOllamaCompatNumCtx` → `dropThinkingBlocks` → `sanitizeToolCallIdsForCloudCodeAssist` → `downgradeOpenAIFunctionCallReasoningPairs` → `wrapStreamFnTrimToolCallNames`）+ 丰富 hook 系统（`before_prompt_build / before_agent_start / llm_input / before_compaction / after_compaction / agent_end / after_tool_call / message_* / session_*`）介入行为
-- **模型接入**：20+ provider（含 OAuth Copilot / Codex / Chutes / Qwen / Moonshot / MiniMax / gemini-cli）、`auth-profiles/` 多账户轮换、cooldown 分类优先级 `auth_permanent → auth → billing → format → model_not_found → timeout → rate_limit → unknown`
-- **记忆**：`qmd`（markdown）+ `vector`（sqlite-vec / LanceDB）两套后端、5 种 embedding provider（默认本地 `embeddinggemma-300m`）、MMR / temporal decay / query expansion / hybrid / async search
-- **多设备拓扑**：**Gateway WebSocket 控制面 + `NodeRegistry` 多设备 Node RPC**（30 秒 invoke 超时 + idempotencyKey）+ macOS / iOS / Android 三套原生 App 共用 `GatewayProtocol`（Swift + Kotlin 对称实现）+ 8 字符 pairing 码 + TLS pinning
-- **消息通道**：内置 8 个 + extensions 下 **106 插件包**（2026.4.x manifest 拆分后）
-- **执行后端**：`host-node` / `host-gateway` / runtime + Docker sandbox（`Dockerfile.sandbox` / `Dockerfile.sandbox-browser`）+ Podman + elevated approval
-- **安全栈**：Pairing 文件锁 + TLS pinning + Control UI CSP + unauthorized flood guard + `.secrets.baseline` + 5 条自研 lint 守卫 + `minimumReleaseAge: 2880`（**48 小时供应链延迟**）+ `check:loc` **500 行文件上限**
-- **协议扩展**：**ACP**（`@agentclientprotocol/sdk@0.14.1`），**无 MCP**——扩展机制是私有 RPC + hook + plugin-sdk subpath export
-- **2026.4.x 最大新增**（详见 [openclaw-deep-dive.md §2.19](openclaw-deep-dive.md#219-20264x-新增与变更2026-03-02--2026-04-15)）：
-  1. **Dreaming 三相后台记忆整合**（[src/memory-host-sdk/dreaming.ts](openclaw/src/memory-host-sdk/dreaming.ts) 629 行）——**openclaw 首次长出真正的自改进回路**：Light phase 每 6 小时（dedupe 0.9、limit 100、sources daily/sessions/recall）+ Deep phase 每晚 3 点（min score 0.8、min 3 recall、min 3 unique queries、recency half-life 14 天、max age 30 天）+ REM phase 每周日 5 点（pattern strength ≥ 0.75、7 天 lookback）+ **Deep recovery 子模式**（记忆健康分 < 0.35 自动触发，confidence ≥ 0.9 进候选、≥ 0.97 自动写入）。Storage mode 默认 `"separate"`，产物写 `memory/dreaming/{light|deep|rem}/YYYY-MM-DD.md` 不污染每日 memory
-  2. **Active Memory 插件**（[extensions/active-memory/](openclaw/extensions/active-memory/) 2,027 行）——在主 reply 前 spawn 独立子 agent recall 相关记忆并 prepend 到 context，默认 15 秒超时，6 档 prompt style（balanced/strict/contextual/recall-heavy/precision-heavy/preference-only），**把子 agent 从可选工具变成默认前置阶段**
-  3. **Plugin Manifest-Driven Loading 重构**（#65120 / #65259 / #65429 / #65459）——CLI/provider/channel 从"全加载 + 运行时 gate"变成"只加载 manifest 声明需要的部分"，extensions ~41 目录 → **106 插件包**
-  4. **Context Window 缩紧**（#67277）——`memory_get` 默认 cap 摘录 + 显式 continuation marker + QMD 读取对齐
-  5. **LanceDB 云存储**（#63502）——从纯本地到可连 S3 等对象存储，给多设备/团队共享记忆开口子
-  6. **新 bundled provider**：LM Studio、Codex 带 app-server harness、GitHub Copilot embedding search、msteams federated credentials、**macOS MLX Talk Mode**（本地 STT/TTS）
-  7. **安全硬化 8+ 条**：Matrix DM pairing 隔离（#67294/#67325）、webchat `file://` 拒收（#67293）、localRoots 包含检查（#67298）、trusted tool media 收紧（#67303）、exec approval 凭证脱敏、workspace 符号链接安全（#66636）、MCP loopback constant-time auth（#66665）、replay error 分类
-  8. **规模变化**：6 周 **14,870 commits**、src/ TS 文件 ~4,069 → ~6,622、仍保持 **日历版本号 `2026.4.15-beta.1`**
+- **Shape**: Python ≥3.11, monolithic god-class `AIAgent` ([run_agent.py](run_agent.py) **10,829 lines @ v0.9.0**), self-built 90-iteration tool loop + `IterationBudget` + preflight 3-pass compression
+- **Model access**: 4 API modes (chat_completions / codex_responses / anthropic_messages / third-party anthropic-compat), provider aliases, HTTP 402 auto failover, **flat `CANONICAL_PROVIDERS` single source as of v0.9.0** (tier system removed), 18 non-native tool-call parsers
+- **Memory**: built-in `MEMORY.md`/`USER.md` + 8 pluggable backends (Honcho / Hindsight / RetainDB / OpenViking / **Holographic HRR** / Byterover / Mem0 / Supermemory), `<memory-context>` fence for prompt-injection defense, `MemoryManager` **allows only 1 external provider** (to prevent tool-schema bloat)
+- **Self-improvement**: **Nudge-based background review agent fork** (every 10 tool iters / every N user turns, spawns a new `AIAgent` on a daemon thread sharing `_memory_store`, calls `skill_manage`/`memory` tools to write `~/.hermes/skills/` and `MEMORY.md`) + independent RL path (`[rl]` extra = Atropos env + Tinker LoRA trainer — but trained weights do not auto-feed back into the main agent)
+- **Gateway / messaging**: single-process `GatewayRunner` driving **20+ platform adapters** (36K+ LOC) on one asyncio event loop, unified `build_session_key` + PII SHA256 hashing
+- **Caching engineering**: 4-breakpoint Anthropic `cache_control` (system + last 3) + **bit-exact system prompt restore from SessionDB** + tool_call arguments normalized via `json.dumps(sort_keys=True, separators=(",",":"))` — optimized for llama.cpp/vLLM/Ollama local KV-cache hits
+- **Protocol extensibility**: **MCP client + server** + **ACP adapter** dual-protocol stack
+- **Biggest v0.9.0 additions** (see [hermes-deep-dive.md §1.19](hermes-deep-dive.md#119-whats-new-in-v090-2026-04-08--2026-04-13)):
+  1. **[web/](web/) + [hermes_cli/web_server.py](hermes_cli/web_server.py) 1,854 lines** — FastAPI + React Dashboard (Status/Config/Sessions/Skills/Cron/Logs/Analytics/Env) + OAuth flow management (Anthropic PKCE / Nous Portal device-code / Codex) + `hermes web` subcommand
+  2. **[agent/context_engine.py](agent/context_engine.py) ABC** — abstracts `ContextCompressor` into a plugin interface, config-driven via `context.engine`, third parties can drop implementations into `plugins/context_engine/<name>/`; **this is the first visible plugin-architecture concession from the god class**
+  3. **[agent/error_classifier.py](agent/error_classifier.py) 809 lines** + **[agent/rate_limit_tracker.py](agent/rate_limit_tracker.py) 246 lines** — retry / failover architecture modularized
+  4. **New platforms**: [gateway/platforms/bluebubbles.py](gateway/platforms/bluebubbles.py) 926 lines (iMessage), [gateway/platforms/weixin.py](gateway/platforms/weixin.py) (personal WeChat), [gateway/platforms/wecom_callback.py](gateway/platforms/wecom_callback.py) + `wecom_crypto.py`
+  5. **New providers**: Arcee AI / Kimi-Coding-CN / Xiaomi MiMo (`mimo-v2-pro` 1M / `mimo-v2-omni` 256K multimodal) / Mistral Voxtral STT+TTS
+  6. **Matrix infrastructure transfusion**: `matrix-nio[e2e]` → `mautrix[encryption]` + `aiosqlite` + `asyncpg` — async DB, more reliable E2E (still Linux-only via `sys_platform == 'linux'` gate)
+  7. **Centralized Skills Index**: `scripts/build_skills_index.py` + `.github/workflows/skills-index.yml` twice-daily CI crawl — search-time GitHub API calls go **23+ → 0**, install discovery **6 → 0**
+  8. **Operations**: `hermes backup --quick` + `/snapshot` + WAL-safe SQLite snapshots, `hermes logs --component` filtering, session_id injected per log line
+  9. **New extras**: `[web]` (fastapi + uvicorn), `[mistral]` (mistralai), `[termux]` (Android minimal set)
+  10. **Dead code cleanup of 1,784 lines** (`8d023e43`), `run_agent.py` 10,497 → **10,829** (+332)
 
 ---
 
-## 3. 横向对比矩阵
+## 2. openclaw Key Positioning (summary)
 
-| # | 维度 | hermes-agent | openclaw |
+> **Full deep dive lives at [openclaw-deep-dive.md](openclaw-deep-dive.md) (§2.1–2.19, with the entire 2026.4.x delta)**. This section only surfaces the key positioning and the biggest 2026.4.x changes.
+
+- **Shape**: TypeScript/ESM, Node ≥22.12, pnpm@10.23.0, `tsdown` build, `oxlint + oxfmt` + `vitest` across 7 configs — single process hosting gateway / agent runner / TUI / CLI / channels
+- **Closed-source agent core**: built on `@mariozechner/pi-agent-core@0.55.3` + `pi-coding-agent` + `pi-ai`. The main loop is not custom; one line of `await abortable(activeSession.prompt(...))` triggers it. OpenClaw layers control via **replacing and wrapping `activeSession.agent.streamFn`** (`streamSimple` / `createOllamaStreamFn` / `createOpenAIWebSocketStreamFn`, then stacking `cacheTrace.wrapStreamFn` → `wrapOllamaCompatNumCtx` → `dropThinkingBlocks` → `sanitizeToolCallIdsForCloudCodeAssist` → `downgradeOpenAIFunctionCallReasoningPairs` → `wrapStreamFnTrimToolCallNames`) plus a rich hook system (`before_prompt_build / before_agent_start / llm_input / before_compaction / after_compaction / agent_end / after_tool_call / message_* / session_*`) to inject behavior
+- **Model access**: 20+ providers (including OAuth for Copilot / Codex / Chutes / Qwen / Moonshot / MiniMax / gemini-cli), `auth-profiles/` multi-account rotation, cooldown priority classification `auth_permanent → auth → billing → format → model_not_found → timeout → rate_limit → unknown`
+- **Memory**: `qmd` (markdown) + `vector` (sqlite-vec / LanceDB) dual backends, 5 embedding providers (default local `embeddinggemma-300m`), MMR / temporal decay / query expansion / hybrid / async search
+- **Multi-device topology**: **Gateway WebSocket control plane + `NodeRegistry` multi-device Node RPC** (30-second invoke timeout + idempotencyKey) + macOS / iOS / Android native apps sharing `GatewayProtocol` (symmetric Swift + Kotlin implementations) + 8-character pairing code + TLS pinning
+- **Messaging channels**: 8 built-in + **106 plugin packages** under extensions (after the 2026.4.x manifest split)
+- **Execution backends**: `host-node` / `host-gateway` / runtime + Docker sandbox (`Dockerfile.sandbox` / `Dockerfile.sandbox-browser`) + Podman + elevated approval
+- **Security stack**: pairing file lock + TLS pinning + Control UI CSP + unauthorized flood guard + `.secrets.baseline` + 5 custom lint guards + `minimumReleaseAge: 2880` (**48-hour supply-chain delay**) + `check:loc` **500-line file cap**
+- **Protocol extensibility**: **ACP** (`@agentclientprotocol/sdk@0.14.1`), **no MCP** — extension mechanism is private RPC + hooks + plugin-sdk subpath export
+- **Biggest 2026.4.x additions** (see [openclaw-deep-dive.md §2.19](openclaw-deep-dive.md#219-whats-new-in-20264x-2026-03-02--2026-04-15)):
+  1. **Three-phase Dreaming background memory consolidation** ([src/memory-host-sdk/dreaming.ts](openclaw/src/memory-host-sdk/dreaming.ts) 629 lines) — **openclaw's first real self-improvement loop**: Light phase every 6 hours (dedupe 0.9, limit 100, sources daily/sessions/recall) + Deep phase nightly at 3am (min score 0.8, min 3 recalls, min 3 unique queries, recency half-life 14 days, max age 30 days) + REM phase Sundays at 5am (pattern strength ≥ 0.75, 7-day lookback) + **Deep recovery sub-mode** (auto-triggers when memory health < 0.35, confidence ≥ 0.9 to enter candidate pool, ≥ 0.97 to auto-write). Storage mode defaults to `"separate"`, writing output to `memory/dreaming/{light|deep|rem}/YYYY-MM-DD.md` without polluting daily memory
+  2. **Active Memory plugin** ([extensions/active-memory/](openclaw/extensions/active-memory/) 2,027 lines) — spawns an independent sub-agent before the main reply to recall relevant memories and prepend them to context, default 15-second timeout, 6 prompt styles (balanced/strict/contextual/recall-heavy/precision-heavy/preference-only), **promoting the sub-agent from optional tool to default pre-stage**
+  3. **Plugin manifest-driven loading refactor** (#65120 / #65259 / #65429 / #65459) — CLI/provider/channel switched from "load all + gate at runtime" to "load only what the manifest declares", extensions ~41 directories → **106 plugin packages**
+  4. **Context window tightening** (#67277) — `memory_get` caps excerpts by default + explicit continuation markers + QMD reads aligned
+  5. **LanceDB cloud storage** (#63502) — from local-only to S3 and other object stores, opening the door to multi-device / team-shared memory
+  6. **New bundled providers**: LM Studio, Codex with app-server harness, GitHub Copilot embedding search, msteams federated credentials, **macOS MLX Talk Mode** (local STT/TTS)
+  7. **Security hardening (8+ fixes)**: Matrix DM pairing isolation (#67294/#67325), webchat `file://` rejection (#67293), localRoots containment (#67298), trusted tool media tightening (#67303), exec approval credential redaction, workspace symlink safety (#66636), MCP loopback constant-time auth (#66665), replay error classification
+  8. **Scale changes**: **14,870 commits** in 6 weeks, src/ TS files ~4,069 → ~6,622, still using **calendar versioning `2026.4.15-beta.1`**
+
+---
+
+## 3. Comparison Matrix
+
+| # | Dimension | hermes-agent | openclaw |
 |---|-----|-------------|---------|
-| 1 | 定位 | 研究型 "self-improving agent"，可跑在 $5 VPS 到 GPU 集群 | 家用"多设备永驻助手"，定位为"正在成长的某个人" |
-| 2 | 语言 / 运行时 | Python ≥3.11 + uv + setuptools + pytest | TypeScript/ESM + Node ≥22.12 + pnpm + tsdown + vitest |
-| 3 | 顶层架构 | 单进程 god-class AIAgent（9.8K LOC）+ 独立 gateway 进程 | 单进程 gateway + 嵌入 pi-agent-core + 三原生 App 走 node RPC |
-| 4 | Agent 主循环 | **自建** 90 轮 tool loop + IterationBudget + preflight compress | **复用闭源** `@mariozechner/pi-agent-core`，一行 `session.prompt()` |
-| 5 | 模型接入 | 4 种 API 模式、provider alias、HTTP 402 auto failover、非原生 tool-call parser × 8 | 20+ providers、4 种 auth 模式、auth profile 轮换、failover 分类优先级 |
-| 6 | 工具系统 | 中央 `ToolRegistry` singleton + 54 个 .py + MCP client | `createOpenClawCodingTools()` + typebox schema + 3 种 exec 后端 + channel 能力决定工具可见性 |
-| 7 | 记忆 | builtin MD + 8 个可插后端（含 Holographic HRR） + `<memory-context>` fence + 1 外部 provider 限制 | qmd + sqlite-vec + LanceDB 插件 + 5 种 embedding + MMR/temporal decay/query expansion/hybrid |
-| 8 | 技能 | 78 bundled + Skills Hub GitHub App + 自动安全扫描 + agent 可写 | 54 bundled + workspace skills + env override + 人工 install |
-| 9 | 自改进回路 | **Nudge-based 后台 review agent fork**（每 10 iter）+ 独立 RL 路径 (Atropos env + Tinker LoRA) | **Dreaming 三相后台整合** (light 6h / deep 24h / REM 周末 + 健康分 <0.35 自动 recovery) + Active Memory 子 agent 默认前置阶段 (2026.4.x 新增) |
-| 10 | 消息通道 | **20+ 平台同进程**（v0.9.0 加 bluebubbles/weixin/wecom_callback），36K+ LOC 适配器 | **106 插件包**（2026.4.x manifest 拆分后） |
-| 11 | 执行后端 | local / Docker / SSH / Daytona / Singularity / Modal | host-node / host-gateway / runtime + Docker sandbox + Podman + 设备 node RPC |
-| 12 | 扩展性 | Memory plugin + CLI plugin + MCP client/server + ACP + Skills | plugin-sdk + hook 系统 + ACP，**无 MCP** |
-| 13 | 兼容性 | Linux / macOS / WSL2 / Termux，Windows 不支持，Matrix Linux-only | macOS / iOS / Android / Linux Docker，Windows 基本修复 |
-| 14 | 性能/缓存 | 4-breakpoint Anthropic prompt cache + tool args `sort_keys` 规范化 + bit-精确 system prompt 恢复 | cacheTrace 中间件 + session prewarm + history image prune + LRU session cache |
-| 15 | 安全 | Context file injection scanner + unicode blocklist + skill guard + CVE pin | Pairing + TLS pinning + CSP + flood guard + 48h 供应链延迟 + lint 守卫 + browser sandbox image |
-| 16 | 观测 | 结构化 logger + SessionDB + trajectory JSONL + `HERMES_DUMP_REQUESTS` | tslog + OTEL 扩展 + cache trace stage + payload logger + appcast |
-| 17 | 规模 / 版本 | ≈375K+ Python LOC / 850+ file / 520+ test / **v0.9.0 (v2026.4.13)** | 935K+ LOC (TS 813K+ / Swift 75K / Kotlin 20K) / src TS ~6,622 file / 1,772 test / **`2026.4.15-beta.1`**（6 周 14,870 commits） |
-| 18 | 协议 | **MCP + ACP 双协议**，RL env 外联 Atropos/Tinker | **ACP**（无 MCP），私有 WebSocket gateway protocol + node RPC |
+| 1 | Positioning | Research-grade "self-improving agent", runnable on $5 VPS to GPU cluster | Home "multi-device persistent assistant" positioned as "someone who is growing" |
+| 2 | Language / runtime | Python ≥3.11 + uv + setuptools + pytest | TypeScript/ESM + Node ≥22.12 + pnpm + tsdown + vitest |
+| 3 | Top-level architecture | Single-process god-class AIAgent (9.8K LOC) + standalone gateway process | Single-process gateway + embedded pi-agent-core + three native apps via node RPC |
+| 4 | Main loop ownership | **Self-built** 90-iter tool loop + IterationBudget + preflight compress | **Reused closed-source** `@mariozechner/pi-agent-core`, one line `session.prompt()` |
+| 5 | Model access | 4 API modes, provider alias, HTTP 402 auto failover, non-native tool-call parsers × 8 | 20+ providers, 4 auth modes, auth profile rotation, failover classification priority |
+| 6 | Tool system | Central `ToolRegistry` singleton + 54 `.py` + MCP client | `createOpenClawCodingTools()` + typebox schemas + 3 exec backends + channel capability gates tool visibility |
+| 7 | Memory | Built-in MD + 8 pluggable backends (incl. Holographic HRR) + `<memory-context>` fence + 1-external-provider cap | qmd + sqlite-vec + LanceDB plugin + 5 embedding providers + MMR/temporal decay/query expansion/hybrid |
+| 8 | Skills | 78 bundled + Skills Hub GitHub App + auto security scan + agent-writable | 54 bundled + workspace skills + env overrides + manual install |
+| 9 | Self-improvement loop | **Nudge-based background review agent fork** (every 10 iter) + independent RL path (Atropos env + Tinker LoRA) | **Dreaming three-phase background consolidation** (light 6h / deep 24h / REM weekly + auto-recovery when health <0.35) + Active Memory sub-agent as default pre-stage (new in 2026.4.x) |
+| 10 | Messaging channels | **20+ platforms in one process** (v0.9.0 adds bluebubbles/weixin/wecom_callback), 36K+ LOC adapters | **106 plugin packages** (after the 2026.4.x manifest split) |
+| 11 | Execution backends | local / Docker / SSH / Daytona / Singularity / Modal | host-node / host-gateway / runtime + Docker sandbox + Podman + device node RPC |
+| 12 | Extensibility | Memory plugin + CLI plugin + MCP client/server + ACP + Skills | plugin-sdk + hook system + ACP, **no MCP** |
+| 13 | Compatibility | Linux / macOS / WSL2 / Termux, no native Windows, Matrix Linux-only | macOS / iOS / Android / Linux Docker, basic Windows fixes |
+| 14 | Performance / caching | 4-breakpoint Anthropic prompt cache + tool-args `sort_keys` normalization + bit-exact system prompt restore | cacheTrace middleware + session prewarm + history image prune + LRU session cache |
+| 15 | Security | Context-file injection scanner + unicode blocklist + skill guard + CVE pins | Pairing + TLS pinning + CSP + flood guard + 48h supply-chain delay + lint guards + browser sandbox image |
+| 16 | Observability | Structured logger + SessionDB + trajectory JSONL + `HERMES_DUMP_REQUESTS` | tslog + OTEL extension + cache trace stages + payload logger + appcast |
+| 17 | Scale / version | ≈375K+ Python LOC / 850+ files / 520+ tests / **v0.9.0 (v2026.4.13)** | 935K+ LOC (TS 813K+ / Swift 75K / Kotlin 20K) / src TS ~6,622 files / 1,772 tests / **`2026.4.15-beta.1`** (14,870 commits in 6 weeks) |
+| 18 | Protocols | **MCP + ACP dual**, RL env links to Atropos/Tinker | **ACP** (no MCP), private WebSocket gateway protocol + node RPC |
 
 ---
 
-## 4. 四大重点专题（代码级深度）
+## 4. Four Deep-Dive Topics (code-level)
 
-### 4.A Agent 主循环 + 工具调用机制
+### 4.A Main Loop + Tool-Call Mechanism
 
-#### 4.A.1 hermes：自建 90 轮循环的骨架
+#### 4.A.1 hermes: the self-built 90-iter loop skeleton
 
-主循环骨架在 [run_agent.py:7822](run_agent.py#L7822) 附近：
+The main-loop skeleton is around [run_agent.py:7822](run_agent.py#L7822):
 
 ```python
 # run_agent.py:7822
@@ -120,9 +120,9 @@ while (
         _turn_exit_reason = "budget_exhausted"
 ```
 
-`IterationBudget` 是线程安全的共享计数器，`delegate_task` 产生的子 agent 继承同一个 budget 实例，子工具 `execute_code` 的一类 turn 可以 `refund()`——[run_agent.py:170-211](run_agent.py#L170-L211)。
+`IterationBudget` is a thread-safe shared counter; sub-agents spawned by `delegate_task` inherit the same budget instance, and tools like `execute_code` can `refund()` their slot — [run_agent.py:170-211](run_agent.py#L170-L211).
 
-工具分发在 `_execute_tool_calls`（[run_agent.py:6659](run_agent.py#L6659)）：
+Tool dispatch happens in `_execute_tool_calls` ([run_agent.py:6659](run_agent.py#L6659)):
 
 ```python
 # run_agent.py:6659
@@ -138,9 +138,9 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
                for i, (tc, name, args) in enumerate(parsed_calls)]
 ```
 
-并发谓词 `_should_parallelize_tool_batch` 只允许**只读工具或路径不重叠**的一批并发——`run_agent.py:267-343`。
+The concurrency predicate `_should_parallelize_tool_batch` only allows batches of **read-only tools or non-overlapping paths** to run in parallel — `run_agent.py:267-343`.
 
-`_invoke_tool`（[run_agent.py:6682-6754](run_agent.py#L6682-L6754)）用硬编码分支 + registry 两层 dispatch：
+`_invoke_tool` ([run_agent.py:6682-6754](run_agent.py#L6682-L6754)) uses a two-layer dispatch with hardcoded branches + registry:
 
 ```python
 if function_name == "todo": ...
@@ -155,9 +155,9 @@ else:
     result = handle_function_call(...)  # registry dispatch
 ```
 
-前五个工具是 agent-level 工具，绕过 registry。其他经 `handle_function_call` → `ToolRegistry` → `ToolEntry.handler`（async 自动桥接）。
+The first five are agent-level tools that bypass the registry. Everything else goes through `handle_function_call` → `ToolRegistry` → `ToolEntry.handler` (with automatic async bridging).
 
-**调用链（hermes）**：
+**Call chain (hermes)**:
 
 ```
 run_conversation
@@ -184,11 +184,11 @@ run_conversation
   → plugin.on_session_end
 ```
 
-#### 4.A.2 openclaw：闭源 SDK + 中间件栈
+#### 4.A.2 openclaw: closed-source SDK + middleware stack
 
-openclaw 不写主循环；主循环在 `@mariozechner/pi-agent-core` 的闭源二进制里。
+openclaw does not write its own main loop; the loop lives inside the closed-source `@mariozechner/pi-agent-core` binary.
 
-入口：
+Entry:
 
 ```typescript
 // openclaw/src/agents/pi-embedded-runner/run/attempt.ts:1418-1420
@@ -199,7 +199,7 @@ if (imageResult.images.length > 0) {
 }
 ```
 
-Session 创建：
+Session creation:
 
 ```typescript
 // attempt.ts:869-881
@@ -218,7 +218,7 @@ Session 创建：
 }));
 ```
 
-**openclaw 对循环的控制权**不是通过写循环，而是通过**替换并包装 `activeSession.agent.streamFn`**：
+**openclaw's control over the loop** is not by writing a loop but by **replacing and wrapping `activeSession.agent.streamFn`**:
 
 ```typescript
 // attempt.ts:918-945
@@ -262,7 +262,7 @@ if (transcriptPolicy.dropThinkingBlocks) {
 // ... plus wrapStreamFnTrimToolCallNames
 ```
 
-Event 订阅：
+Event subscription:
 
 ```typescript
 // openclaw/src/agents/pi-embedded-subscribe.ts:630
@@ -276,7 +276,7 @@ case "tool_execution_update":
 // ... message_start/update/end, agent_start/end, auto_compaction_start/end
 ```
 
-**工具 schema 用 typebox**（不是 Zod、不是 JSON Schema 原生）：
+**Tool schemas use typebox** (not Zod, not raw JSON Schema):
 
 ```typescript
 // openclaw/src/agents/tools/memory-tool.ts:13-17
@@ -287,7 +287,7 @@ const MemorySearchSchema = Type.Object({
 });
 ```
 
-**调用链（openclaw）**：
+**Call chain (openclaw)**:
 
 ```
 Gateway WS `chat` RPC method
@@ -304,32 +304,32 @@ Gateway WS `chat` RPC method
       → subscribeEmbeddedPiSession({ session })  // session.subscribe(handler)
       → fire before_prompt_build / before_agent_start hooks
       → activeSession.prompt(effectivePrompt, { images })
-          ↻ pi-agent-core 内部驱动循环（闭源）：
-             LLM stream  → message_start/update/end  → handlers 转发到 gateway
+          ↻ pi-agent-core drives the loop internally (closed source):
+             LLM stream  → message_start/update/end  → handlers forward to gateway
              tool call   → tool_execution_start/update/end
              overflow    → auto_compaction_start → session.compact() → auto_compaction_end
-      → fire agent_end hooks (memory capture 等)
+      → fire agent_end hooks (memory capture etc.)
 ```
 
-#### 4.A.3 对照
+#### 4.A.3 Side-by-side
 
-| 对照项 | hermes | openclaw |
+| Aspect | hermes | openclaw |
 |-------|--------|---------|
-| 循环所有权 | 自建、可审计 | 闭源 SDK 内 |
-| 调优粒度 | 直接改代码 | 只能通过 streamFn 中间件 + hooks |
-| Tool concurrency | 8-worker ThreadPoolExecutor，路径去重 | 未观察到并发，依赖 SDK 内部 |
-| Iteration budget | 共享 `IterationBudget` + 子 agent 继承 | SDK 控制 |
-| Cache 控制 | 4-breakpoint 显式 cache_control | cacheTrace 中间件包装 |
-| Provider quirk 修复 | 多 API mode + 解析器 | streamFn 中间件栈 |
-| 可 diff 出问题 | 是（全 Python） | 不能（闭源） |
+| Loop ownership | Self-built, auditable | Inside closed-source SDK |
+| Tuning granularity | Edit source directly | Only via streamFn middleware + hooks |
+| Tool concurrency | 8-worker ThreadPoolExecutor, path dedupe | No observed concurrency, relies on SDK internals |
+| Iteration budget | Shared `IterationBudget` inherited by sub-agents | SDK controls it |
+| Cache control | Explicit 4-breakpoint cache_control | cacheTrace middleware wrapping |
+| Provider quirk fixes | Multi API mode + parsers | streamFn middleware stack |
+| Diffable bugs | Yes (pure Python) | No (closed source) |
 
-**工程哲学**：hermes 拥抱"god class + 自建一切"以换取完全可控和可 diff；openclaw 拥抱"闭源依赖 + 中间件"以换取更小代码面和更快迭代，代价是每次 provider bug 都只能靠 wrap 解决而不能修 loop。
+**Engineering philosophy**: hermes embraces "god class + DIY everything" in exchange for full control and auditability; openclaw embraces "closed-source dependency + middleware" in exchange for a smaller code surface and faster iteration — the cost being that every provider bug must be worked around via wrappers rather than fixed in the loop.
 
-### 4.B 记忆 & 自学习回路
+### 4.B Memory & Self-Learning Loop
 
-#### 4.B.1 hermes：Nudge-based 后台 review agent
+#### 4.B.1 hermes: nudge-based background review agent
 
-两个计数器 + 交付后 spawn：
+Two counters + post-delivery spawn:
 
 ```python
 # run_agent.py:10212-10240
@@ -348,7 +348,7 @@ if final_response and not interrupted and (_should_review_memory or _should_revi
     )
 ```
 
-`_spawn_background_review` 的 fork 逻辑（[run_agent.py:2074-2173](run_agent.py#L2074-L2173)，我已核对）：
+The fork logic of `_spawn_background_review` ([run_agent.py:2074-2173](run_agent.py#L2074-L2173), verified):
 
 ```python
 # run_agent.py:2074
@@ -399,14 +399,14 @@ def _spawn_background_review(self, messages_snapshot, review_memory, review_skil
     t.start()
 ```
 
-**关键观察**：
-1. review agent 是一个 **完整的 AIAgent fork**（不是 lightweight LLM call），它自己会 tool-call
-2. 共享 `_memory_store`——写入能直接反映到主会话的记忆
-3. 递归保护：`review_agent._memory_nudge_interval = 0`
-4. 产出路径：review agent 调 `skill_manage` / `memory` 工具 → 写 `~/.hermes/skills/` / `~/.hermes/memory/`
-5. 主会话**完全不等待**（daemon thread），用户看到的是一条 `💾 Memory updated · Skill created: X` 异步通知
+**Key observations**:
+1. The review agent is a **full `AIAgent` fork** (not a lightweight LLM call) and makes its own tool calls
+2. Sharing `_memory_store` means writes propagate directly to the main conversation's memory
+3. Recursion guard: `review_agent._memory_nudge_interval = 0`
+4. Output path: the review agent calls `skill_manage` / `memory` tools → writes `~/.hermes/skills/` / `~/.hermes/memory/`
+5. The main conversation **never waits** (daemon thread); the user sees an async `💾 Memory updated · Skill created: X` notification
 
-**记忆预取 + fence**：
+**Memory prefetch + fence**:
 
 ```python
 # run_agent.py:7814-7820
@@ -431,24 +431,24 @@ def build_memory_context_block(raw_context: str) -> str:
     )
 ```
 
-`prefetch_all` 调所有 provider 的 `prefetch()` 并拼接，只在每个 user turn 起始调用一次，循环里复用——这**既是性能优化也是 prompt-cache 保真**。
+`prefetch_all` calls every provider's `prefetch()` and concatenates results, invoked once per user turn and reused throughout the loop — **this is both a performance optimization and prompt-cache fidelity**.
 
-**Context compression**（[agent/context_compressor.py](agent/context_compressor.py)）：
-- 阈值 50%、首段保护 3、尾段保护 20
-- **Cheap prepass**：老的 `tool`-role content >200 字符规则式替换成 `"[Old tool output cleared to save context space]"`——零 LLM 调用
-- Summary 走 auxiliary LLM（便宜模型），budget `max(2000, compressed * 0.20)`, 上限 12000
-- **迭代式**：每次压缩把上一次的摘要折进来
-- 失败后 600 秒冷却
+**Context compression** ([agent/context_compressor.py](agent/context_compressor.py)):
+- Threshold 50%, protect first 3 / last 20 messages
+- **Cheap prepass**: old `tool`-role content >200 chars is rule-replaced with `"[Old tool output cleared to save context space]"` — zero LLM calls
+- Summary uses the auxiliary LLM (cheap model) via `call_llm(task="compression")`, budget `max(2000, compressed * 0.20)`, capped at 12000
+- **Iterative**: each compression folds in the previous summary
+- 600-second failure cooldown
 
-**RL 路径**（独立于上面的 nudge 回路）：
-- [environments/](environments/) 的 `HermesAgentBaseEnv(BaseEnv)` 子类化 `atroposlib.envs.base.BaseEnv`
-- [tinker-atropos/tinker_atropos/trainer.py](tinker-atropos/tinker_atropos/trainer.py) 调 `tinker.ServiceClient()` + `create_lora_training_client_async` + `save_weights_for_sampler`
+**RL path** (independent of the nudge loop above):
+- [environments/](environments/) has `HermesAgentBaseEnv(BaseEnv)` subclassing `atroposlib.envs.base.BaseEnv`
+- [tinker-atropos/tinker_atropos/trainer.py](tinker-atropos/tinker_atropos/trainer.py) uses `tinker.ServiceClient()` + `create_lora_training_client_async` + `save_weights_for_sampler`
 - Benchmarks: `yc_bench, tblite, terminalbench_2, hermes_swe_env, web_research_env, agentic_opd_env`
-- **但是**：没有代码路径从主 AIAgent 自动加载 RL 训练出来的新权重回来。这是两套独立运行的系统——RL 是"给训练研究者用"，不是"让主 agent 自动变强"
+- **But**: there's no code path for the main AIAgent to auto-load RL-trained weights. These are two separate systems — RL is for "training researchers", not "making the main agent smarter automatically"
 
-#### 4.B.2 openclaw：SDK 内 compact + LanceDB hook
+#### 4.B.2 openclaw: SDK-internal compact + LanceDB hook
 
-openclaw 的"学习"只发生在 memory-lancedb 插件里（我已核对 openclaw/extensions/memory-lancedb/index.ts:530-648）：
+openclaw's "learning" lives only inside the memory-lancedb plugin (verified in `openclaw/extensions/memory-lancedb/index.ts:530-648`):
 
 ```typescript
 // openclaw/extensions/memory-lancedb/index.ts:543-567 (auto-recall)
@@ -492,20 +492,20 @@ if (cfg.autoCapture) {
 }
 ```
 
-**关键观察**：
-1. **只从 user 消息学习**——显式防 self-poisoning。这是非常审慎的工程取舍
-2. 每个 agent_end 最多存 3 条
-3. 0.95 去重阈值（很高，近乎完全相同才算重复）
-4. 召回 top-3，最低分 0.3
-5. 这套逻辑是**插件**——主 runtime 不强依赖
+**Key observations**:
+1. **Learns only from user messages** — explicit anti-self-poisoning. A very cautious engineering trade-off
+2. At most 3 captures per `agent_end`
+3. 0.95 dedup threshold (very high — near-identical only)
+4. Recall top-3 with min score 0.3
+5. This logic is **a plugin** — the main runtime does not hard-depend on it
 
-**Session compaction**（SDK 提供，openclaw 包一层 safety timeout）：
+**Session compaction** (SDK-provided; openclaw wraps a safety timeout):
 
 ```
 activeSession.prompt()
-  [SDK 内部检测 overflow]
+  [SDK-internal overflow detection]
   → auto_compaction_start event → handleAutoCompactionStart
-  → session.compact(customInstructions)  ← 被 compactWithSafetyTimeout 包装
+  → session.compact(customInstructions)  ← wrapped by compactWithSafetyTimeout
       → fire before_compaction hook
       → LLM summarize
       → fire after_compaction hook
@@ -513,34 +513,36 @@ activeSession.prompt()
   → loop resumes
 ```
 
-其中 `shouldFlagCompactionTimeout` / `selectCompactionTimeoutSnapshot` 用于区分"prompt 超时"vs"压缩超时"不同处理策略。
+`shouldFlagCompactionTimeout` / `selectCompactionTimeoutSnapshot` distinguish "prompt timeout" vs "compaction timeout" policy.
 
-**RL / skill 合成**：**完全没有**。openclaw 源码没有任何 trajectory-based self-improvement 路径。Skills 是人工安装的。
+**RL / skill synthesis**: **completely absent**. There is no trajectory-based self-improvement in the openclaw source; skills are installed manually.
 
-#### 4.B.3 对照
+> **⚠️ Note**: The above assessment is from the 2026.3.2 snapshot. In 2026.4.x, openclaw added the Dreaming subsystem as a real self-improvement loop — see the deep dive at [openclaw-deep-dive.md §2.19.1](openclaw-deep-dive.md#2191-dreaming-three-phase-background-memory-consolidation-biggest-addition).
 
-| 对照项 | hermes | openclaw |
+#### 4.B.3 Side-by-side
+
+| Aspect | hermes | openclaw |
 |-------|--------|---------|
-| 自改进"有没有"？ | 有，nudge-based skill/memory review agent fork | 只有 memory-lancedb 的 auto-capture，没有 skill 自动合成 |
-| 触发条件 | 每 10 tool iteration + 每 N user turn | 每 agent_end 一次 |
-| 改什么 | MEMORY.md、USER.md、`~/.hermes/skills/<cat>/<name>/SKILL.md` | LanceDB 向量库（从 user 消息） |
-| 谁决策 | Fork 出的 AIAgent（同 model、8 轮、shared memory） | 简单规则：取 user msg → embed → dedupe → store |
-| 防污染 | `<memory-context>` fence + "NOT new user input" 标注 | 只取 role=user 消息 |
-| 多后端 | 8 个 memory provider + 1 外部限制 | qmd + sqlite-vec + LanceDB 插件 |
-| 高级搜索 | builtin FTS5 + provider 各自实现 | MMR / temporal decay / query expansion / hybrid / async |
-| RL 集成 | Atropos 环境 + Tinker LoRA 训练器（独立运行） | 无 |
-| 哲学 | "让 agent 自己总结并持久化技能" | "只记住用户说过什么，别信模型吐出来的" |
+| Self-improvement exists? | Yes — nudge-based skill/memory review agent fork | (2026.3.2) Only memory-lancedb auto-capture, no skill synthesis. **(2026.4.x) Added Dreaming three-phase consolidation** |
+| Trigger | Every 10 tool iters + every N user turns | Each agent_end (original); now cron-scheduled (Dreaming: 6h/24h/weekly) |
+| What it writes | MEMORY.md, USER.md, `~/.hermes/skills/<cat>/<name>/SKILL.md` | LanceDB vector store (from user messages); Dreaming writes `memory/dreaming/{phase}/*.md` |
+| Decision maker | Forked AIAgent (same model, 8 iters, shared memory) | Original: simple rule (embed user msg → dedupe → store); Dreaming: cron-triggered LLM consolidation |
+| Anti-pollution | `<memory-context>` fence + "NOT new user input" annotation | Role=user only; Dreaming uses `storage.mode="separate"` + ingestion-date bucketing |
+| Multi-backend | 8 memory providers + 1-external cap | qmd + sqlite-vec + LanceDB plugin |
+| Advanced search | Built-in FTS5 + provider-specific | MMR / temporal decay / query expansion / hybrid / async |
+| RL integration | Atropos env + Tinker LoRA trainer (runs standalone) | None |
+| Philosophy | "Let the agent summarize and persist its own skills" | "Only remember what the user said, don't trust model output" |
 
-**判断**：hermes 的自改进回路**真实存在**但**容易出错**（review agent 也会犯错、也会写错 skill，安全网是 `skills_guard`）；openclaw 的回路**保守但可靠**（绝不从 model 输出学习，物理上禁止 self-poisoning）。两种哲学都有合理理由。
+**Judgment**: hermes's self-improvement loop **really exists** but is **error-prone** (the review agent can itself make mistakes and write bad skills — the safety net is `skills_guard`). openclaw's original loop is **conservative but reliable** (physically prohibits learning from model output). **Since 2026.4.x, openclaw's Dreaming subsystem added a third model**: cron-scheduled background consolidation that extracts facts from history. Both philosophies now coexist in the ecosystem.
 
-### 4.C 消息网关 & 多通道架构
+### 4.C Messaging Gateway & Multi-Channel Architecture
 
-#### 4.C.1 hermes：单进程 18 适配器多路复用
+#### 4.C.1 hermes: single-process multiplexed 18 adapters
 
-架构：
-- 一个 Python 进程 (`gateway.run:GatewayRunner`) 里所有 adapter 共享一个 asyncio event loop
-- 每个 adapter 继承 `BasePlatformAdapter`，实现 `handle_message(event)` / `_deliver` / `interrupt`
-- Session key 生成由 `gateway/session.py:build_session_key()` 统一（我核对过）：
+Architecture:
+- One Python process (`gateway.run:GatewayRunner`) where all adapters share a single asyncio event loop
+- Each adapter inherits `BasePlatformAdapter` and implements `handle_message(event)` / `_deliver` / `interrupt`
+- Session key generation is unified in `gateway/session.py:build_session_key()` (verified):
 
 ```python
 # gateway/session.py:436-492
@@ -559,13 +561,13 @@ def build_session_key(source, group_sessions_per_user=True, thread_sessions_per_
 
     isolate_user = group_sessions_per_user
     if source.thread_id and not thread_sessions_per_user:
-        isolate_user = False  # thread 内所有人默认共享一条 session
+        isolate_user = False  # everyone in a thread shares one session by default
     if isolate_user and participant_id:
         key_parts.append(participant_id)
     return ":".join(key_parts)
 ```
 
-**PII hash**：
+**PII hashing**:
 
 ```python
 # gateway/session.py:40-55
@@ -580,22 +582,22 @@ def _hash_chat_id(value: str) -> str:
     return _hash_id(value)
 ```
 
-- Sender ID 和 Chat ID 都被 SHA256 截断
-- Hash 会进 system prompt 让 agent 知道"跟谁说话"但永远不看到真实 ID
+- Both sender ID and chat ID are SHA256-truncated
+- The hash goes into the system prompt so the agent knows "who it's talking to" without ever seeing the real ID
 
-**18 个 platform adapter 的规模**：36K LOC，Top-5：feishu 3,623 / discord 2,935 / telegram 2,780 / matrix 2,031 / base 1,998
+**Scale of 18 platform adapters**: 36K LOC, Top-5: feishu 3,623 / discord 2,935 / telegram 2,780 / matrix 2,031 / base 1,998
 
-**执行**：gateway 为每条消息在同进程 `new AIAgent(...)` 并传入 `conversation_history`（从 SessionDB 取），system prompt 从 SessionDB 里恢复原版以保持 cache。
+**Execution model**: the gateway `new`s an AIAgent per message in the same process, passing `conversation_history` (from SessionDB); the system prompt is restored from SessionDB bit-exact to preserve cache.
 
-#### 4.C.2 openclaw：WebSocket 控制面 + 多设备 Node RPC
+#### 4.C.2 openclaw: WebSocket control plane + multi-device Node RPC
 
-架构（**本质不同**）：
-- Gateway 进程是**控制面**，`WebSocketServer` 监听 `ws://127.0.0.1:18789`
-- 所有客户端（CLI、macOS 菜单栏 App、iOS App、Android App、WebChat UI）都走 WebSocket 连入
-- **设备节点**（macOS mini / iPhone / Android）作为独立 node 连入 `NodeRegistry`，上报自己的 commands 和 permissions
-- Agent 想用某个设备能力（比如在 mini 上 `system.run`、在 iPhone 上相机、在 Android 上屏幕录制）就发 `node.invoke.request` RPC 下去
+Architecture (**fundamentally different**):
+- The gateway process is a **control plane**; `WebSocketServer` listens on `ws://127.0.0.1:18789`
+- All clients (CLI, macOS menu-bar app, iOS app, Android app, WebChat UI) connect over WebSocket
+- **Device nodes** (macOS mini / iPhone / Android) connect as independent nodes to `NodeRegistry`, announcing their commands and permissions
+- When the agent wants a device capability (`system.run` on the mini, camera on iPhone, screen recording on Android), it sends a `node.invoke.request` RPC
 
-**Node invoke RPC**（我已核对 openclaw/src/gateway/node-registry.ts:121-155）：
+**Node invoke RPC** (verified at openclaw/src/gateway/node-registry.ts:121-155):
 
 ```typescript
 // openclaw/src/gateway/node-registry.ts:121-131
@@ -620,7 +622,7 @@ private sendEventInternal(node: NodeSession, event: string, payload: unknown): b
 }
 ```
 
-**Swift 侧对称实现**：
+**Symmetric Swift implementation**:
 
 ```swift
 // openclaw/apps/shared/OpenClawKit/Sources/OpenClawKit/GatewayNodeSession.swift:5-12
@@ -634,9 +636,9 @@ private struct NodeInvokeRequestPayload: Codable, Sendable {
 }
 ```
 
-Android 也有完全对称的 `GatewaySession.kt / GatewayProtocol.kt / GatewayEndpoint.kt / GatewayEventHandler.kt / GatewayTls.kt / GatewayDiscovery.kt`。
+Android has a completely symmetric `GatewaySession.kt / GatewayProtocol.kt / GatewayEndpoint.kt / GatewayEventHandler.kt / GatewayTls.kt / GatewayDiscovery.kt`.
 
-**Pairing**：
+**Pairing**:
 
 ```typescript
 // openclaw/src/pairing/pairing-store.ts:13-16
@@ -646,25 +648,25 @@ const PAIRING_PENDING_TTL_MS = 60 * 60 * 1000;  // 1 hour
 const PAIRING_PENDING_MAX = 3;
 ```
 
-- 8 字符可读码、排除 0/O/I/1
-- TTL 1 小时
-- 最多 3 个 pending
-- 按 channel 隔离，过滤路径穿越
-- 文件锁 retries 10 × factor 2 × jitter，stale 30s
+- 8-character readable code, excluding 0/O/I/1
+- TTL 1 hour
+- Max 3 pending entries
+- Channel-isolated, path-traversal filtered
+- File lock with retries 10 × factor 2 × jitter, stale 30s
 
-**通道插件**：
-- 内置 8 个（`src/channels/registry.ts`）
-- extensions/ 下 21+ 个插件（bluebubbles / matrix / msteams / nostr / twitch / lark / tlon / zalo 等）
-- 每个插件自己带 SDK 集成（baileys / grammy / @slack/bolt / @buape/carbon / etc）
-- 插件发现 + 路径安全扫描（`source_escapes_root / path_world_writable / path_suspicious_ownership`）
+**Channel plugins**:
+- 8 built-in (`src/channels/registry.ts`)
+- 21+ plugins under extensions/ (bluebubbles / matrix / msteams / nostr / twitch / lark / tlon / zalo / ...)
+- Each plugin bundles its own SDK integration (baileys / grammy / @slack/bolt / @buape/carbon / etc.)
+- Plugin discovery + path-safety scan (`source_escapes_root / path_world_writable / path_suspicious_ownership`)
 
-**控制面 vs 数据面分离**：
+**Control plane / data plane separation**:
 - `control-plane-audit.ts` / `control-plane-rate-limit.ts`
-- Canvas Host 独立 WebSocketServer({noServer:true})
-- Control UI 带 CSP
+- Canvas Host uses its own `WebSocketServer({noServer:true})`
+- Control UI serves with CSP
 - Auth rate limit + unauthorized flood guard
 
-**数据流（openclaw）**：
+**Data flow (openclaw)**:
 
 ```
 External channel (Telegram/Matrix/iMessage/…)
@@ -673,38 +675,38 @@ External channel (Telegram/Matrix/iMessage/…)
   → routing/resolve-route.ts (compute session key by agentId + account + channel)
   → gateway WS server dispatches `chat` method
   → runEmbeddedPiAgent (pi-embedded-runner)
-  → agent 调 nodes tool → message tool → outbound action runner → channel plugin send
+  → agent calls nodes tool → message tool → outbound action runner → channel plugin send
 
 Device node (macOS/iOS/Android)
   ⇄ WebSocket via OpenClawKit/GatewaySession (with TLS pinning + pairing)
-  - 上行：announce caps/commands → NodeRegistry.register
-  - 下行：node.invoke.request (default 30s timeout)
-  - 上行：node.invoke.result / event streams
+  - upstream: announce caps/commands → NodeRegistry.register
+  - downstream: node.invoke.request (default 30s timeout)
+  - upstream: node.invoke.result / event streams
 ```
 
-#### 4.C.3 对照
+#### 4.C.3 Side-by-side
 
-| 对照项 | hermes | openclaw |
+| Aspect | hermes | openclaw |
 |-------|--------|---------|
-| 拓扑 | 单 Python 进程 18 adapter 共享 loop | Gateway 控制面 + 多设备 Node RPC + 3 原生 App |
-| 平台数 | 18（builtin） | 21+（插件） |
-| 原生 App | 无（所有客户端都走聊天平台） | macOS + iOS + Android 三套原生 App |
-| 设备能力调用 | local terminal backend / Home Assistant | node.invoke.request 跨设备执行 |
-| Session key | 统一 `build_session_key`（DM/group/thread/per-user/per-thread 切换） | routing/session-key.ts 承载 agentId + account + 路由 |
-| 配对安全 | PII hash + redaction + network-binding check | 8 字符配对码 + TTL 1h + 路径隔离 + TLS pinning |
-| 通道可扩展 | platform adapter 放进 gateway/platforms/ 里 | 插件包独立 npm 包（plugin-sdk） |
-| 控制面/数据面 | 未严格分离 | 严格分离（独立 WS server + rate limits + CSP + audit） |
-| 执行主体 | Gateway 进程直接 new AIAgent | Gateway 进程 runEmbeddedPiAgent，agent 通过 RPC 远程调设备 |
+| Topology | Single Python process, 18 adapters share a loop | Gateway control plane + multi-device Node RPC + 3 native apps |
+| Platform count | 18 (built-in) | 21+ (plugins) |
+| Native apps | None (everything runs over chat platforms) | macOS + iOS + Android native apps |
+| Device capability calls | local terminal backend / Home Assistant | node.invoke.request cross-device execution |
+| Session keys | Unified `build_session_key` (DM/group/thread/per-user/per-thread switches) | routing/session-key.ts carrying agentId + account + routing |
+| Pairing security | PII hash + redaction + network-binding check | 8-char pairing code + 1h TTL + path isolation + TLS pinning |
+| Channel extensibility | Platform adapter goes into gateway/platforms/ | Plugin packages as standalone npm modules (plugin-sdk) |
+| Control/data separation | Not strictly separated | Strictly separated (independent WS server + rate limits + CSP + audit) |
+| Execution actor | Gateway process directly `new`s AIAgent | Gateway runs runEmbeddedPiAgent; agent calls devices via RPC |
 
-**判断**：
-- 想"让 agent 在微信/Discord/Telegram 里随便用"→ hermes 更方便（直接装 extra + 填 token）
-- 想"让 agent 在我家 Mac 上开 Xcode、在 iPhone 上看照片、在 Android 上推送通知"→ openclaw 是唯一可行路径
+**Judgment**:
+- "Let the agent run freely on WeChat/Discord/Telegram" → hermes is easier (install extra + fill in tokens)
+- "Let the agent open Xcode on my Mac, view photos on my iPhone, push notifications on Android" → openclaw is the only practical answer
 
-### 4.D 模型接入 & 性能/开销
+### 4.D Model Access & Performance / Overhead
 
-#### 4.D.1 hermes：prompt caching 的极致工程
+#### 4.D.1 hermes: prompt caching engineering to the extreme
 
-**关键代码** ([agent/prompt_caching.py](agent/prompt_caching.py))：
+**Key code** ([agent/prompt_caching.py](agent/prompt_caching.py)):
 
 ```python
 # agent/prompt_caching.py:41-72
@@ -727,9 +729,9 @@ def apply_anthropic_cache_control(
         _apply_cache_marker(messages[idx], marker, native_anthropic=native_anthropic)
 ```
 
-**4 个 cache_control 断点**：system + 最近 3 条非 system 消息。目标：每轮都能命中前面所有历史。
+**4 cache_control breakpoints**: system + last 3 non-system messages. Goal: hit every preceding history on every turn.
 
-**启用条件**：
+**Enablement conditions**:
 
 ```python
 # run_agent.py:744-748
@@ -740,13 +742,13 @@ self._use_prompt_caching = (is_openrouter and is_claude) or is_native_anthropic
 self._cache_ttl = "5m"
 ```
 
-**三个保 cache 的工程手法**：
+**Three cache-preservation techniques**:
 
-1. **System prompt bit-恢复**（[run_agent.py:7655-7692](run_agent.py#L7655-L7692)）——continuing session 从 SessionDB 读原来的 system prompt 而不是重建，哪怕 MEMORY.md 已经变了
+1. **Bit-exact system prompt restore** ([run_agent.py:7655-7692](run_agent.py#L7655-L7692)) — continuing sessions read the original system prompt from SessionDB rather than rebuilding, even if MEMORY.md has changed
 
-2. **Memory/plugin ctx 注入 user message**（[run_agent.py:7943-7946](run_agent.py#L7943-L7946)）——新增内容绝不碰 system prompt
+2. **Memory/plugin context injected into user messages** ([run_agent.py:7943-7946](run_agent.py#L7943-L7946)) — new content never touches the system prompt
 
-3. **Tool call arg 规范化**（[run_agent.py:7987-7998](run_agent.py#L7987-L7998)）：
+3. **Tool call argument normalization** ([run_agent.py:7987-7998](run_agent.py#L7987-L7998)):
 
 ```python
 # run_agent.py:7987-7998
@@ -763,9 +765,9 @@ for am in api_messages:
         }}
 ```
 
-—— **专门为本地 KV cache 命中**（llama.cpp / vLLM / Ollama）做 bit-精确规范化
+— **specifically for local KV cache hits** (llama.cpp / vLLM / Ollama), bit-exact normalization
 
-**Context compression 阈值**：
+**Context compression thresholds**:
 
 ```python
 # agent/context_compressor.py:91-132
@@ -777,244 +779,244 @@ summary_target_ratio: float = 0.20
 self.threshold_tokens = max(int(self.context_length * threshold_percent), MINIMUM_CONTEXT_LENGTH)
 ```
 
-- **Preflight 3-pass** 入 loop 前最多 3 次压缩
-- **Cheap prepass**：200+ 字符的老 tool 输出规则式清理（无 LLM）
-- Auxiliary LLM 压缩费用便宜，走 `call_llm(task="compression")` 路径
+- **Preflight 3-pass** before entering the loop
+- **Cheap prepass**: rule-based cleanup of 200+ char tool output (no LLM)
+- Auxiliary LLM compression is cheap, using `call_llm(task="compression")`
 
-**Provider failover**：
+**Provider failover**:
 
-- OpenRouter → Nous Portal → 自定义 → Codex OAuth → 原生 Anthropic → 直连 provider
-- HTTP 402 和 connection error 自动切下一个
-- OpenRouter metadata 后台预热
+- OpenRouter → Nous Portal → custom → Codex OAuth → native Anthropic → direct provider
+- HTTP 402 and connection errors auto-switch to the next
+- OpenRouter metadata prewarmed in the background
 
-**重试矩阵**：每 API call `max_retries=3` + 独立计数器 `_invalid_tool_retries / invalid_json / empty_content / incomplete_scratchpad / codex_incomplete / thinking_prefill` + 最后一次 `budget_grace_call`
+**Retry matrix**: `max_retries=3` per API call + independent counters `_invalid_tool_retries / invalid_json / empty_content / incomplete_scratchpad / codex_incomplete / thinking_prefill` + one final `budget_grace_call`
 
-#### 4.D.2 openclaw：中间件式缓存 + 幂等幂等再幂等
+#### 4.D.2 openclaw: middleware caching + idempotency everywhere
 
-**Cache tracking**：
-- `cacheTrace.wrapStreamFn` 中间件，`recordStage("prompt:before"/"prompt:images"/...)`
-- `cacheRetention` / `cacheControlTtl` 可配置，legacy 兼容路径
-- Usage 字段区分 `lastCacheRead / lastCacheWrite / lastInput` + 累计 `input/output/cacheRead/cacheWrite/total`——openclaw/src/agents/pi-embedded-runner/run.ts:94-115
+**Cache tracking**:
+- `cacheTrace.wrapStreamFn` middleware, `recordStage("prompt:before"/"prompt:images"/...)`
+- `cacheRetention` / `cacheControlTtl` configurable, with a legacy compat path
+- Usage fields distinguish `lastCacheRead / lastCacheWrite / lastInput` + cumulative `input/output/cacheRead/cacheWrite/total` — openclaw/src/agents/pi-embedded-runner/run.ts:94-115
 
-**Session prewarm + LRU**：
-- `prewarmSessionFile` 在启动时预热
-- `session-manager-cache.ts` 做 LRU
-- `trackSessionManagerAccess` 记录访问模式
+**Session prewarm + LRU**:
+- `prewarmSessionFile` warms at startup
+- `session-manager-cache.ts` provides LRU
+- `trackSessionManagerAccess` records access patterns
 
-**History 节流**：
-- `pruneProcessedHistoryImages(messages)` 幂等清理旧 session 的图 blob
-- `getDmHistoryLimitFromSessionKey` + `limitHistoryTurns` 做 per-session 历史截断
+**History throttling**:
+- `pruneProcessedHistoryImages(messages)` idempotently cleans stale image blobs
+- `getDmHistoryLimitFromSessionKey` + `limitHistoryTurns` for per-session history truncation
 
-**Context window guard**：
-- `CONTEXT_WINDOW_HARD_MIN_TOKENS` / `CONTEXT_WINDOW_WARN_BELOW_TOKENS` / `evaluateContextWindowGuard` 预检
+**Context window guard**:
+- `CONTEXT_WINDOW_HARD_MIN_TOKENS` / `CONTEXT_WINDOW_WARN_BELOW_TOKENS` / `evaluateContextWindowGuard` preflight checks
 
-**Tool result context guard**：
-- `installToolResultContextGuard({agent, contextWindowTokens: max(1, floor(ctx))})`——attempt.ts:887-895
-- 工具结果截断：`truncateOversizedToolResultsInSession`
+**Tool result context guard**:
+- `installToolResultContextGuard({agent, contextWindowTokens: max(1, floor(ctx))})` — attempt.ts:887-895
+- Tool result truncation: `truncateOversizedToolResultsInSession`
 
-**Provider failover**：
-- Auth profile rotation，分类 cooldown 优先级：`auth_permanent → auth → billing → format → model_not_found → timeout → rate_limit → unknown`
+**Provider failover**:
+- Auth profile rotation, classification cooldown priority: `auth_permanent → auth → billing → format → model_not_found → timeout → rate_limit → unknown`
 
-**Lane 队列**：
-- `enqueueCommandInLane`——每 session 独立 lane，避免竞态
+**Lane queues**:
+- `enqueueCommandInLane` — per-session independent lane avoids races
 
-**启动优化**：
-- `cache preaction lazy module imports` commit 优化 CLI 启动
+**Startup optimization**:
+- `cache preaction lazy module imports` commit optimizes CLI startup
 
-**不确定**：startup RAM、稳态 CPU、每 agent 常驻内存——代码里没有
+**Unknown**: startup RAM, steady-state CPU, per-agent resident memory — not present in code
 
-#### 4.D.3 对照
+#### 4.D.3 Side-by-side
 
-| 对照项 | hermes | openclaw |
+| Aspect | hermes | openclaw |
 |-------|--------|---------|
-| 缓存策略 | 4-breakpoint 显式标记 + TTL 5m/1h | cacheTrace 中间件 + retention 可配 |
-| System prompt 保稳 | bit-精确 restore from SessionDB | 未见等效机制（靠 SDK） |
-| 工具 args 规范化 | sort_keys + 紧凑分隔符 | 未见（靠 SDK） |
-| 上下文压缩 | preflight 3-pass + 规则 prepass + iterative summary | SDK 内 auto_compaction + safety timeout 包装 |
-| History 节流 | 通过压缩 | prune images + turn limit + context window guard |
-| 启动 | 无特别优化 | CLI lazy imports + session prewarm |
-| 内存 | 单进程复用 AIAgent fork | session-manager LRU |
-| Provider failover | 402/conn-error 自动切 + metadata 预热 | auth-profile 分类 cooldown 优先级 |
-| 重试矩阵 | 6+ 细分计数器 + budget grace | 依赖 SDK |
-| 空闲成本（serverless） | Modal/Daytona 可 hibernation | 本地 gateway 常驻 |
+| Cache strategy | Explicit 4-breakpoint marking + TTL 5m/1h | cacheTrace middleware + configurable retention |
+| System prompt stability | Bit-exact restore from SessionDB | No equivalent visible (relies on SDK) |
+| Tool args normalization | sort_keys + tight separators | Not visible (relies on SDK) |
+| Context compression | Preflight 3-pass + rule-based prepass + iterative summary | SDK-internal auto_compaction + safety-timeout wrapper |
+| History throttling | Via compression | Prune images + turn limit + context window guard |
+| Startup | No specific optimization | CLI lazy imports + session prewarm |
+| Memory | Single process, AIAgent forks | session-manager LRU |
+| Provider failover | 402/conn-error auto-switch + metadata prewarm | Auth-profile classified cooldown priority |
+| Retry matrix | 6+ fine-grained counters + budget grace | Relies on SDK |
+| Idle cost (serverless) | Modal/Daytona hibernation | Local gateway always-on |
 
-**空闲成本对照**：
-- hermes：跑在 Modal/Daytona 上时**空闲成本接近 0**（按请求计费 + hibernation）
-- openclaw：本地 gateway 常驻（Node.js 进程），即使没消息也在监听——适合一直在家运行的 mini 而不是按需 spin 的云
-- 这是两种部署哲学的差异
+**Idle cost comparison**:
+- hermes: running on Modal/Daytona has **near-zero idle cost** (per-request billing + hibernation)
+- openclaw: local gateway always-on (Node.js process) — listens even when idle. Fits a home mini that runs 24/7, not an on-demand cloud spinup
+- This is a deployment philosophy gap
 
-**长会话成本**：
-- hermes 在 OpenRouter+Claude 场景下因为 4-breakpoint cache + bit-精确 system prompt restore，**token 消耗增速比线性慢得多**
-- openclaw 靠 SDK 的 cache + 幂等幂等的 history 清理，**成本控制良好但不极端**
+**Long-conversation cost**:
+- hermes in OpenRouter+Claude scenarios grows token consumption **much slower than linearly** thanks to 4-breakpoint cache + bit-exact system prompt restore
+- openclaw relies on SDK cache + idempotent history cleanup, **well-controlled but not extreme**
 
 ---
 
-## 5. 优劣判定
+## 5. Qualitative Judgment
 
-### 5.1 按维度打分
+### 5.1 Per-dimension scoring
 
-| # | 维度 | 赢家 | 一句话理由 |
+| # | Dimension | Winner | One-line reason |
 |---|-----|------|----------|
-| 1 | 定位清晰度 | 平手 | hermes 面向研究者、openclaw 面向家庭用户，都很清晰 |
-| 2 | 技术选型成熟度 | **openclaw** | Node+TS 生态工具链更齐全（oxlint、knip、ts-prune、3 套死代码检测），hermes 是 Python god-class |
-| 3 | 顶层架构清晰度 | **openclaw** | 控制面/数据面分离、gateway + node RPC 职责清楚；hermes 的 9.8K 行 AIAgent 类是**经典反模式** |
-| 4 | Agent 主循环可审计 | **hermes** | 全代码可 diff；openclaw 主循环在闭源 pi-agent-core 二进制里 |
-| 5 | 模型 provider 宽度 | 平手 | 两者都支持 20+ 家，手段不同（hermes 侧重 API mode alias，openclaw 侧重 auth profile rotation） |
-| 6 | 工具系统 | **hermes** | ToolRegistry + 54 工具 + 硬编码分支 + 路径级并发 + MCP client，更成熟 |
-| 7 | 记忆后端丰富度 | **hermes** | 8 个可插后端含 Holographic HRR 这种偏门技术；openclaw 只有 qmd + sqlite-vec + LanceDB |
-| 8 | 技能系统 | **hermes** | 78 bundled + Skills Hub GitHub App + agent 可写 + 自动 guard；openclaw 只有 54 + 人工 install |
-| 9 | 自改进回路存在性 | 平手（2026.4.x 起） | hermes 有 nudge review agent + RL extra；openclaw 自 `2026.4.x` 起有 Dreaming 三相整合 + Active Memory 子 agent，此维度不再是 hermes 独占 |
-| 9b | 自改进触发模型 | **hermes** | 每 10 iter 反应式 fork，响应快；openclaw 的 dreaming 是 6h/24h/周 cron 异步，延迟高但耦合低 |
-| 9c | 自改进产出形态 | **hermes** | 写可执行 `SKILL.md` + `MEMORY.md`（technique-level）；openclaw 写 `memory/dreaming/{phase}/*.md` 提取（fact-level）；技能自动合成 hermes 仍独一份 |
-| 10 | 消息通道数量 | **openclaw** | 21+ 插件包，含 iMessage/Matrix/Nostr/Twitch/Tlon 等 hermes 没有的 |
-| 10b | 多通道架构先进度 | **openclaw** | 控制面/数据面分离 + 多设备 node RPC + 三原生 App |
-| 11 | 执行后端多样性 | **hermes** | 6 种（local/Docker/SSH/Daytona/Singularity/Modal），Modal/Daytona 提供 serverless hibernation |
-| 11b | 多设备执行 | **openclaw** | node.invoke.request 跨 macOS/iOS/Android 调硬件，hermes 无对应 |
-| 12 | 扩展生态 | **hermes** | 有 MCP client + server + ACP；openclaw 没有 MCP 就切断了整个外部生态 |
-| 13 | 平台兼容性 | **openclaw** | iOS/Android 原生 + macOS/Linux/Windows，hermes 不支持原生 Windows |
-| 14 | Prompt cache 工程深度 | **hermes** | 4-breakpoint 显式 cache + bit-精确 system prompt restore + sort_keys 规范化是少见的极致工程 |
-| 14b | 空闲成本 | **hermes** | Modal/Daytona hibernation 近零；openclaw 本地常驻 |
-| 15 | 安全栈广度 | **openclaw** | TLS pinning + pairing + CSP + flood guard + 48h 供应链延迟 + 自研 lint 守卫更完整 |
-| 15b | Prompt injection 防御 | **hermes** | context-file scanner + invisible unicode blocklist + `<memory-context>` fence 更细 |
-| 16 | 可观测性 | **openclaw** | OTEL 扩展 + cache trace stage + payload logger + 分 subsystem logger 更工业化 |
-| 17 | 规模 / 迭代速度 | **openclaw** | 935K LOC、1,772 测试、3 个月 16k commits 的迭代速度非同寻常 |
-| 18 | 设计独特性 | **hermes** | Holographic HRR + 自建 RL env + nudge review agent + bit-精确 cache 都是少见选择 |
+| 1 | Positioning clarity | Tie | hermes aims at researchers, openclaw at home users — both crystal-clear |
+| 2 | Tech stack maturity | **openclaw** | Node+TS ecosystem tooling is more complete (oxlint, knip, ts-prune, 3-stack dead-code), hermes is a Python god-class |
+| 3 | Top-level architecture clarity | **openclaw** | Control/data plane separation, clear responsibilities of gateway + node RPC; hermes's 9.8K-line AIAgent class is **a classic anti-pattern** |
+| 4 | Main-loop auditability | **hermes** | Entirely diffable; openclaw's main loop lives inside the closed-source pi-agent-core binary |
+| 5 | Provider breadth | Tie | Both support 20+ (hermes via API mode aliases, openclaw via auth-profile rotation) |
+| 6 | Tool system | **hermes** | ToolRegistry + 54 tools + hardcoded branches + path-level concurrency + MCP client — more mature |
+| 7 | Memory backend richness | **hermes** | 8 pluggable backends including exotic Holographic HRR; openclaw only has qmd + sqlite-vec + LanceDB |
+| 8 | Skills system | **hermes** | 78 bundled + Skills Hub GitHub App + agent-writable + auto guard; openclaw has 54 + manual install |
+| 9 | Self-improvement loop existence | Tie (since 2026.4.x) | hermes has nudge review agent + RL extra; openclaw since 2026.4.x has Dreaming three-phase consolidation + Active Memory sub-agent — this dimension is no longer exclusive to hermes |
+| 9b | Self-improvement trigger model | **hermes** | Every 10 iter reactive fork — responds fast; openclaw's dreaming is 6h/24h/week cron — higher latency but lower coupling |
+| 9c | Self-improvement output form | **hermes** | Writes executable `SKILL.md` + `MEMORY.md` (technique-level); openclaw writes `memory/dreaming/{phase}/*.md` extracts (fact-level); hermes is still uniquely capable of auto skill synthesis |
+| 10 | Messaging channel count | **openclaw** | 21+ plugin packages, including iMessage/Matrix/Nostr/Twitch/Tlon that hermes lacks |
+| 10b | Multi-channel architecture sophistication | **openclaw** | Control/data plane separation + multi-device node RPC + three native apps |
+| 11 | Execution backend diversity | **hermes** | 6 backends (local/Docker/SSH/Daytona/Singularity/Modal), Modal/Daytona offer serverless hibernation |
+| 11b | Multi-device execution | **openclaw** | node.invoke.request spans macOS/iOS/Android for hardware control; hermes has no equivalent |
+| 12 | Extension ecosystem | **hermes** | Has MCP client + server + ACP; openclaw's lack of MCP cuts off the entire external ecosystem |
+| 13 | Platform compatibility | **openclaw** | Native iOS/Android + macOS/Linux/Windows; hermes has no native Windows support |
+| 14 | Prompt cache engineering depth | **hermes** | 4-breakpoint explicit cache + bit-exact system prompt restore + sort_keys normalization is rare, extreme engineering |
+| 14b | Idle cost | **hermes** | Modal/Daytona hibernation near zero; openclaw is always-on locally |
+| 15 | Security stack breadth | **openclaw** | TLS pinning + pairing + CSP + flood guard + 48h supply-chain delay + custom lint guards — more complete |
+| 15b | Prompt injection defense | **hermes** | Context-file scanner + invisible unicode blocklist + `<memory-context>` fence — more granular |
+| 16 | Observability | **openclaw** | OTEL extension + cache trace stages + payload logger + subsystem-split loggers — more industrial |
+| 17 | Scale / iteration velocity | **openclaw** | 935K LOC, 1,772 tests, 14,870 commits in 6 weeks — extraordinary velocity |
+| 18 | Design uniqueness | **hermes** | Holographic HRR + self-built RL env + nudge review agent + bit-exact cache are all unusual choices |
 
-**维度汇总**（按 2026.4.x / v0.9.0 更新后）：**hermes 11 / openclaw 10 / 平手 3**——差距进一步收窄。加权以后：hermes 的优势集中在"内核深度 + 自改进技能级产出 + 科研能力（RL）+ MCP 生态 + 极致 prompt cache 工程"，openclaw 的优势集中在"工程化收敛（manifest + 500 行 lint + 死代码三栈）+ 家庭多设备拓扑 + 睡眠相整合 + 原生 App + 供应链延迟"。**openclaw 在 2026.4.x 引入 Dreaming 后，「自改进」不再是 hermes 的护城河**；hermes 在 v0.9.0 引入 ContextEngine ABC + Web Dashboard 后，「工程化」开始向 openclaw 追赶。
+**Summary tally** (updated after 2026.4.x / v0.9.0): **hermes 11 / openclaw 10 / ties 3** — the gap narrows further. Weighted: hermes's advantages concentrate on "kernel depth + technique-level self-improvement output + research capability (RL) + MCP ecosystem + extreme prompt-cache engineering"; openclaw's advantages concentrate on "engineering convergence (manifest + 500-line lint + three-stack dead code) + home multi-device topology + sleep-phase consolidation + native apps + supply-chain delay". **After Dreaming landed in 2026.4.x, "self-improvement" is no longer hermes's moat**; after ContextEngine ABC + Web Dashboard landed in hermes v0.9.0, "engineering maturity" is starting to catch up with openclaw.
 
-### 5.2 按场景宣判
+### 5.2 Per-scenario verdict
 
-| 场景 | 赢家 | 原因 |
+| Scenario | Winner | Reason |
 |-----|------|-----|
-| **个人研究者跨模型实验 + 自学习** | **hermes** | MCP + RL env + Atropos/Tinker + nudge review agent + 全 Python 可改，是一个完整研究底座 |
-| **家庭永驻私人助手（iOS/Android/macOS 深度集成）** | **openclaw** | 三原生 App + node RPC + 设备命令分发 + pairing + TLS pinning 是唯一现成答案 |
-| **企业内部 agent 平台（需要对接 MCP 生态）** | **hermes** | MCP client + server + 540+ 社区 MCP servers 可即插即用，openclaw 没有 MCP |
-| **本地隐私优先 + 多设备联动** | **openclaw** | gateway 在本地、embedding 用 local `embeddinggemma-300m` 离线、设备互联走私有 RPC 不出家门 |
-| **需要 RL finetune / 轨迹数据生成的 ML 研究** | **hermes** | Atropos base env + Tinker LoRA trainer + 多 agent env benchmarks，openclaw 完全无对应 |
-| **轻量体验（装完就能用、零配置）** | **openclaw** | 有 macOS/iOS/Android 原生安装包、日历版本号、自动更新 appcast；hermes 必须 `uv pip install` + 填一堆 token |
-| **聊天工具机器人（只是想让 Claude 在群里能回消息）** | 平手 | 两者都支持，选项取决于你用什么聊天平台 |
-| **可审计合规（金融/医疗 agent 决策）** | **hermes** | 全 Python 可 diff；openclaw 的主循环在闭源 `pi-agent-core` 里，过不了合规评审 |
-| **高频长会话成本优化** | **hermes** | 4-breakpoint cache + sort_keys 规范化 + bit-精确 system prompt restore 在长会话上省钱极致 |
-| **生产可维护性（不想吃 god-class 的亏）** | **openclaw** | 有 500 行文件上限 lint、3 套死代码检测、控制面数据面分离、OTEL、自研守卫 lint |
+| **Individual researcher cross-model experiments + self-learning** | **hermes** | MCP + RL env + Atropos/Tinker + nudge review agent + fully Python-editable — a complete research foundation |
+| **Home persistent personal assistant (deep iOS/Android/macOS integration)** | **openclaw** | Three native apps + node RPC + device command dispatch + pairing + TLS pinning is the only ready-made answer |
+| **Enterprise internal agent platform (needs MCP ecosystem)** | **hermes** | MCP client + server + 540+ community MCP servers ready to plug in; openclaw has no MCP |
+| **Privacy-first local + multi-device integration** | **openclaw** | Gateway is local, embedding uses local `embeddinggemma-300m` offline, device links via private RPC stay inside the house |
+| **ML research needing RL fine-tune / trajectory data** | **hermes** | Atropos base env + Tinker LoRA trainer + multi-agent env benchmarks; openclaw has no equivalent |
+| **Lightweight experience (install and use, zero config)** | **openclaw** | Native macOS/iOS/Android installers, calendar versioning, auto-update appcast; hermes requires `uv pip install` + many tokens |
+| **Chat bot (just want Claude to answer in groups)** | Tie | Both work; choice depends on your chat platform |
+| **Auditable compliance (finance/medical agent decisions)** | **hermes** | Entirely Python-diffable; openclaw's main loop is inside closed-source `pi-agent-core`, won't pass compliance review |
+| **High-frequency long-session cost optimization** | **hermes** | 4-breakpoint cache + sort_keys normalization + bit-exact system prompt restore is extreme long-session cost reduction |
+| **Production maintainability (avoid god-class pain)** | **openclaw** | 500-line file cap lint + 3-stack dead-code detection + control/data plane separation + OTEL + custom guard lint |
 
-### 5.3 总决断
+### 5.3 Final Verdict
 
-**如果不给场景，只问"哪个更好"，我的答案是：**
+**If you ask me "which is better" without a scenario, my answer is:**
 
-> **openclaw 更像一个能长期维护的产品**，hermes **更像一个前沿的研究底座**。如果你是一个人要用它做事、做实验、想 hack，**选 hermes**；如果你要在自己家里长期让它替你处理消息、操作设备、不想哪天被一个 god-class 里的 bug 浪费一下午，**选 openclaw**。
+> **openclaw looks more like a product you can maintain long-term**; hermes **looks more like a cutting-edge research foundation**. If you're one person trying to get things done, experiment, or hack, **pick hermes**. If you want it to process messages, drive devices, and not waste an afternoon on a god-class bug, **pick openclaw**.
 
-**但是**有一个中间路线值得提：这两者**在工程文化上是镜像的**。openclaw 的作者 `mariozechner` 同时也是 `@mariozechner/pi-agent-core` 的维护者，这让 openclaw 事实上**把核心 loop 外包给了同一个人维护的闭源依赖**——短期效率极高，长期把命脉交在一个包上。hermes 则把所有事都塞在 god class 里——短期难 review，长期每个决策都是仓库内决定。**一个是敏捷工程师的选择，一个是独立研究者的选择。**
+**However**, there's a middle-ground observation worth noting: these two projects **are mirror images in engineering culture**. openclaw's author `mariozechner` also maintains `@mariozechner/pi-agent-core`, so openclaw effectively **outsources the core loop to a closed-source dependency maintained by the same person** — maximal short-term efficiency, but long-term you're putting your lifeline in one package. hermes stuffs everything into a god class — short-term hard to review, but every long-term decision stays inside the repo. **One is an agile engineer's choice; the other is an independent researcher's choice.**
 
-**2026.4 的新观察**：两者在"是否需要主动整合经验"这件事上**正在收敛**——hermes 的 nudge review agent 和 openclaw 的 Dreaming cron 各自走了不同路径到同一个目的地：让 agent 能在会话外把经验变成持久结构。这说明"agent 要会主动消化历史"已经成为 2026 年这一代 home/research agent 的共识。但**产出形态仍有本质差别**：hermes 产出的是 **technique（可执行的 SKILL.md）**，openclaw 产出的是 **fact（dreaming extract）**；谁更有价值取决于用户需要 agent 成为"熟手"还是"熟人"。
+**New observation in 2026.4**: the two projects **are converging on "does the agent need to actively consolidate experience?"** — hermes's nudge review agent and openclaw's Dreaming cron took different paths to the same destination: enabling the agent to turn experience into persistent structure outside the conversation. This suggests that "the agent should actively digest history" has become a consensus for the 2026 generation of home/research agents. But the **output form differs fundamentally**: hermes produces **technique (executable SKILL.md)**, openclaw produces **fact (dreaming extracts)**. Which matters more depends on whether you need the agent to become a "skilled hand" or a "familiar acquaintance".
 
 ---
 
-## 6. 版本间演化对比（v0.8.0 → v0.9.0 / 2026.3.2 → 2026.4.15-beta.1）
+## 6. Version Evolution Comparison (v0.8.0 → v0.9.0 / 2026.3.2 → 2026.4.15-beta.1)
 
-本节专门对照两项目在上次解读 (2026-04-13) 之后的增量。深度见 [hermes-deep-dive.md §1.19](hermes-deep-dive.md#119-v090-新增与变更2026-04-08--2026-04-13) 和 [openclaw-deep-dive.md §2.19](openclaw-deep-dive.md#219-20264x-新增与变更2026-03-02--2026-04-15)。
+This section specifically contrasts the deltas between the two projects since the previous report (2026-04-13). Full details live at [hermes-deep-dive.md §1.19](hermes-deep-dive.md#119-whats-new-in-v090-2026-04-08--2026-04-13) and [openclaw-deep-dive.md §2.19](openclaw-deep-dive.md#219-whats-new-in-20264x-2026-03-02--2026-04-15).
 
-### 6.1 时间窗口 & 总体量
+### 6.1 Time window & overall volume
 
-| 项目 | 前一版本 | 当前版本 | 窗口跨度 | 窗口内主要 commits |
+| Project | Previous version | Current version | Window span | Main window commits |
 |-----|--------|---------|---------|-----------------|
-| hermes-agent | v0.8.0 (2026-04-08, `6c4c76bc`) | **v0.9.0 / v2026.4.13 (`1af2e18d`)** | 5 天 | 数百 |
-| openclaw | `2026.3.2` (2026-03-02, `85377a2817`) | **`2026.4.15-beta.1` (`7694a926c4`)** | ~6 周 | **14,870+** |
+| hermes-agent | v0.8.0 (2026-04-08, `6c4c76bc`) | **v0.9.0 / v2026.4.13 (`1af2e18d`)** | 5 days | Hundreds |
+| openclaw | `2026.3.2` (2026-03-02, `85377a2817`) | **`2026.4.15-beta.1` (`7694a926c4`)** | ~6 weeks | **14,870+** |
 
-### 6.2 各自头号新特性
+### 6.2 Headline new features
 
-| 项目 | 头号新特性 | 性质 |
+| Project | Headline feature | Character |
 |-----|----------|-----|
-| **hermes v0.9.0** | **FastAPI + React Web Dashboard**（[hermes_cli/web_server.py](hermes_cli/web_server.py) 1,854 行 + [web/](web/) SPA + OAuth 流管理） | "产品化" |
-| **hermes v0.9.0（结构性）** | **[agent/context_engine.py](agent/context_engine.py) ABC**——`ContextCompressor` 成为可插接口的默认实现 | "god class 第一次插件化让步" |
-| **openclaw 2026.4.x** | **Dreaming 三相后台整合**（[src/memory-host-sdk/dreaming.ts](openclaw/src/memory-host-sdk/dreaming.ts) 629 行 + 配套测试）——light/deep/REM + recovery 自动回填 | "首次长出自改进回路" |
-| **openclaw 2026.4.x（结构性）** | **[extensions/active-memory/](openclaw/extensions/active-memory/) 2,027 行**——记忆子 agent 从可选工具变成主回复前置阶段 | "子 agent 成为默认阶段" |
+| **hermes v0.9.0** | **FastAPI + React Web Dashboard** ([hermes_cli/web_server.py](hermes_cli/web_server.py) 1,854 lines + [web/](web/) SPA + OAuth flow management) | "Productization" |
+| **hermes v0.9.0 (structural)** | **[agent/context_engine.py](agent/context_engine.py) ABC** — `ContextCompressor` becomes the default implementation of a pluggable interface | "God class's first plugin-architecture concession" |
+| **openclaw 2026.4.x** | **Three-phase Dreaming background consolidation** ([src/memory-host-sdk/dreaming.ts](openclaw/src/memory-host-sdk/dreaming.ts) 629 lines + companion tests) — light/deep/REM + recovery auto-backfill | "First real self-improvement loop" |
+| **openclaw 2026.4.x (structural)** | **[extensions/active-memory/](openclaw/extensions/active-memory/) 2,027 lines** — memory sub-agent promoted from optional tool to default pre-reply stage | "Sub-agent becomes default stage" |
 
-### 6.3 收敛与发散
+### 6.3 Convergence & divergence
 
-**两者同时在做的事**（**收敛信号**）：
-- **主动消化经验**：hermes nudge review agent（reactive, post-turn）↔ openclaw dreaming cron（scheduled, light 6h / deep 24h / REM 周末）。虽然路径不同，目的相同
-- **对记忆通道做安全隔离**：hermes `<memory-context>` fence + inject-only-to-user-message；openclaw dreaming `storage.mode = "separate"` + ingestion date bucketing + session store 放行
-- **扩展生态扁平化**：hermes 移除 provider tier 系统 → `CANONICAL_PROVIDERS` 单源；openclaw extensions ~41 目录 → **106 插件包**（manifest-driven activation）
-- **供应商多样性**：hermes 加 Arcee / Kimi-CN / Xiaomi MiMo / Mistral Voxtral；openclaw 加 LM Studio / Codex bundled / Copilot embedding / msteams federated creds
-- **本地 STT/TTS**：hermes Mistral Voxtral；openclaw macOS MLX Talk Mode
-- **产品化运维**：hermes `hermes backup --quick` + `/snapshot` + Web Dashboard；openclaw Model Auth 状态卡 + OAuth 健康可视化
+**What both projects are doing in parallel** (**convergence signals**):
+- **Actively digesting experience**: hermes nudge review agent (reactive, post-turn) ↔ openclaw dreaming cron (scheduled, light 6h / deep 24h / REM weekly). Different paths, same destination
+- **Safety isolation of memory channels**: hermes `<memory-context>` fence + inject-only-to-user-message; openclaw dreaming `storage.mode = "separate"` + ingestion-date bucketing + session-store pass-through
+- **Flattening extensibility surface**: hermes removed the provider tier system → `CANONICAL_PROVIDERS` single source; openclaw extensions ~41 directories → **106 plugin packages** (manifest-driven activation)
+- **Provider diversity**: hermes added Arcee / Kimi-CN / Xiaomi MiMo / Mistral Voxtral; openclaw added LM Studio / Codex bundled / Copilot embedding / msteams federated creds
+- **Local STT/TTS**: hermes Mistral Voxtral; openclaw macOS MLX Talk Mode
+- **Productization operations**: hermes `hermes backup --quick` + `/snapshot` + Web Dashboard; openclaw Model Auth status card + OAuth health visualization
 
-**两者仍然发散的事**（**风格差异**）：
-- hermes 做 **Web Dashboard** 走浏览器；openclaw 做 **macOS/iOS/Android 原生 App**
-- hermes 自改进产出 **可执行技能**（SKILL.md）；openclaw 产出 **事实摘要**（dreaming extracts）
-- hermes 加入 **Matrix mautrix + async DB**（基础设施债偿还）；openclaw 加入 **Matrix DM pairing 隔离**（安全硬化）
-- hermes **继续保持 god class 但开放插件接口**；openclaw **继续保持 manifest 分包 + 500 行 lint**
+**Where they still diverge** (**stylistic differences**):
+- hermes built a **Web Dashboard** in the browser; openclaw built **native macOS/iOS/Android apps**
+- hermes's self-improvement produces **executable skills** (SKILL.md); openclaw produces **fact summaries** (dreaming extracts)
+- hermes added **Matrix mautrix + async DB** (infrastructure debt repayment); openclaw added **Matrix DM pairing isolation** (security hardening)
+- hermes **keeps the god class but opens plugin interfaces**; openclaw **keeps manifest-based packaging + 500-line lint**
 
-### 6.4 版本间矩阵
+### 6.4 Inter-version matrix
 
-| 维度 | hermes v0.8.0 | hermes v0.9.0 | openclaw 2026.3.2 | openclaw 2026.4.15-beta.1 |
+| Dimension | hermes v0.8.0 | hermes v0.9.0 | openclaw 2026.3.2 | openclaw 2026.4.15-beta.1 |
 |-----|--------------|--------------|-------------------|---------------------------|
-| 自改进回路 | Nudge review agent | 同 | **无** | **Dreaming 三相 + Active Memory** |
-| Context engine | 硬编码 `ContextCompressor` | **可插 `ContextEngine` ABC** | SDK 内部 | 同 + context window tightening |
-| Web / Dashboard | 无 | **Web Dashboard** 带 OAuth | 无（靠原生 App / TUI） | 同 |
-| Provider 组织 | 分层 tier 系统 | **扁平 `CANONICAL_PROVIDERS`** | auth-profiles 轮换 | 同 + Model Auth 卡 |
-| 消息平台数 | 18 | **20+** | 21+ 通道插件 | **106 插件包**（manifest 拆分） |
-| Matrix E2E | matrix-nio[e2e], Linux only | **mautrix[encryption]** + aiosqlite/asyncpg | matrix extension | + **DM pairing 隔离** |
-| 记忆存储后端 | 8 pluggable (含 Holographic HRR) | 同 | sqlite-vec / LanceDB 本地 | + **LanceDB S3 云存储** |
-| 本地语音 | Edge-TTS + faster-whisper | + **Mistral Voxtral STT/TTS** | 第三方 SDK | + **macOS MLX Talk Mode** |
-| 供应链 | CVE pin | 同 | `minimumReleaseAge: 2880` (48h) | 同 + 8+ 安全硬化 |
-| 文件大小防 god-class | 无 | 清理 1,784 行死代码 | `check:loc` 500 行上限 | 同 + 扩展 lint 规则 |
+| Self-improvement loop | Nudge review agent | Same | **None** | **Dreaming three-phase + Active Memory** |
+| Context engine | Hardcoded `ContextCompressor` | **Pluggable `ContextEngine` ABC** | SDK-internal | Same + context window tightening |
+| Web / Dashboard | None | **Web Dashboard** with OAuth | None (native apps / TUI) | Same |
+| Provider organization | Layered tier system | **Flat `CANONICAL_PROVIDERS`** | auth-profiles rotation | Same + Model Auth card |
+| Messaging platform count | 18 | **20+** | 21+ channel plugins | **106 plugin packages** (manifest split) |
+| Matrix E2E | matrix-nio[e2e], Linux only | **mautrix[encryption]** + aiosqlite/asyncpg | matrix extension | + **DM pairing isolation** |
+| Memory storage backends | 8 pluggable (incl. Holographic HRR) | Same | sqlite-vec / LanceDB local | + **LanceDB S3 cloud storage** |
+| Local voice | Edge-TTS + faster-whisper | + **Mistral Voxtral STT/TTS** | Third-party SDKs | + **macOS MLX Talk Mode** |
+| Supply chain | CVE pin | Same | `minimumReleaseAge: 2880` (48h) | Same + 8+ security hardenings |
+| Anti-god-class file cap | None | Cleaned 1,784 lines of dead code | `check:loc` 500-line cap | Same + expanded lint rules |
 | `run_agent.py` | 10,497 | **10,829** (+332) | — | — |
-| commits 跨度 | — | 数百 (5d) | — | **14,870** (6w) |
+| Commit window | — | Hundreds (5d) | — | **14,870** (6w) |
 
-### 6.5 版本间判断
+### 6.5 Inter-version judgment
 
-**hermes 的方向**：v0.9.0 是"**从研究者实验床向可部署产品过渡**"的明确信号——Web Dashboard + OAuth 管理 + SQLite backup + 集中化 skills index 都是"让其他人能长期运维"的特性。**但 god class 本体没动**，ContextEngine ABC 是第一次可见的插件化让步，未来可能接入 LCM 等第三方 context 策略。
+**hermes's direction**: v0.9.0 is a clear signal of "**transitioning from researcher experiment bed to deployable product**" — Web Dashboard + OAuth management + SQLite backup + centralized skills index are all "let other people operate this long-term" features. **But the god class itself is untouched** — ContextEngine ABC is the first visible plugin-architecture concession, and may be a hook for future third-party context strategies like LCM.
 
-**openclaw 的方向**：2026.4.x 是"**从被动整合到主动消化**"的根本转向——Dreaming 的出现让它第一次有了真正的"学习回路"，而且设计上借鉴了人类睡眠相（light/deep/REM）这个隐喻，不是简单抄 hermes 的 nudge 路径。Active Memory 则让"是否召回记忆"从 agent 的可选决策变成默认前置阶段。**配合 manifest 分包 + 500 行 lint，openclaw 的工程文化继续收敛**。
+**openclaw's direction**: 2026.4.x represents a fundamental pivot from "**passive consolidation to active digestion**" — the arrival of Dreaming gave it a true "learning loop" for the first time, and the design even borrows the human sleep-phase metaphor (light/deep/REM) rather than copying hermes's nudge path. Active Memory moves "should I recall memory?" from an agent-optional decision to the default pre-reply stage. **Combined with manifest packaging + 500-line lint, openclaw's engineering culture continues to converge**.
 
-**双方的共同信号**：2026 年这一代 home/research agent 在两件事上达成共识——(1) **agent 要会主动消化历史**、(2) **扩展性要靠插件不是硬编码**。hermes 和 openclaw 各自从不同起点朝这两个目标走，在版本增量里可以清晰看到收敛轨迹。
+**The common signal from both sides**: the 2026 generation of home/research agents has reached consensus on two things — (1) **the agent should actively digest history**, (2) **extensibility should live in plugins, not hardcode**. hermes and openclaw each started from different points but are walking toward the same two goals, and the version deltas show a clear convergence trajectory.
 
 ---
 
-## 7. 场景化选型建议
+## 7. Scenario Recommendations
 
-| 如果你是... | 选 | 第一步 |
+| If you are... | Pick | First step |
 |-----------|---|-------|
-| AI Agent 研究者 / PhD / ML Engineer | **hermes** | `pip install "hermes-agent[rl,mcp,messaging]"` + 配置 Atropos |
-| 独立开发者想给自己建家庭助手 | **openclaw** | 装 macOS App + pair iPhone + 连 Telegram 插件 |
-| 想构建 MCP 服务生态 | **hermes** | 用 `mcp_serve.py` 把 hermes 暴露为 MCP server |
-| 想在多家 LLM provider 间做成本路由 | 两者都行 | hermes 走 OpenRouter + smart routing；openclaw 走 auth profile rotation |
-| 公司内部 coding agent（PR review / CI bot） | **hermes** | 更容易 fork 魔改；而且 `background_review_callback` 可以直接回写 PR 评论 |
-| 家庭多设备语音/视觉助手 | **openclaw** | 靠 node.invoke.request 跨设备调相机/屏幕/麦克风 |
-| 对 supply chain 敏感的合规环境 | **openclaw** | 48h 供应链延迟 + .secrets.baseline + zizmor + detect-secrets + 自研 lint |
-| 想研究自改进 agent 的学术团队 | **hermes** | nudge review agent 路径是现成实验场，且 RL env 可对接 Atropos |
-| 只想"Claude 在我手机上随叫随到" | **openclaw** | iOS App 最省事 |
-| Termux/Android 本机跑 agent | **hermes** | 有专门的 `termux` extra |
+| AI Agent researcher / PhD / ML Engineer | **hermes** | `pip install "hermes-agent[rl,mcp,messaging]"` + configure Atropos |
+| Solo developer building a home assistant | **openclaw** | Install the macOS app + pair iPhone + connect the Telegram plugin |
+| Building an MCP service ecosystem | **hermes** | Use `mcp_serve.py` to expose hermes as an MCP server |
+| Cost routing across multiple LLM providers | Either | hermes via OpenRouter + smart routing; openclaw via auth profile rotation |
+| Internal company coding agent (PR review / CI bot) | **hermes** | Easier to fork and modify; `background_review_callback` can write back to PR comments |
+| Home multi-device voice/vision assistant | **openclaw** | Uses node.invoke.request to reach cameras / screens / microphones across devices |
+| Supply-chain-sensitive compliance environment | **openclaw** | 48h supply-chain delay + .secrets.baseline + zizmor + detect-secrets + custom lint |
+| Academic team researching self-improving agents | **hermes** | Nudge review agent is a ready-made experiment bench, and the RL env hooks into Atropos |
+| Just want "Claude available on my phone" | **openclaw** | iOS app is the least effort |
+| Running an agent on Termux/Android natively | **hermes** | Has a dedicated `termux` extra |
 
 ---
 
-## 8. 开放问题 / 后续可深入点
+## 8. Open Questions / Further Research
 
-1. **pi-agent-core 主循环细节**：openclaw 的核心循环在闭源二进制里，无法从 OpenClaw 仓库核对——得直接读 `@mariozechner/pi-agent-core` 包（或联系作者）才能知道 tool stream chunk 粒度、token 记账方式、iteration 控制逻辑。这是 OpenClaw 审计链条上唯一的黑盒。
+1. **pi-agent-core main-loop details**: openclaw's core loop is inside a closed-source binary and cannot be verified from the OpenClaw repo — you'd need to read the `@mariozechner/pi-agent-core` package (or contact the author) to learn tool stream chunk granularity, token accounting, and iteration control. This is the sole black box in the openclaw audit chain.
 
-2. **hermes 的 RL 回路实际有没有跑通**：代码存在 (`environments/hermes_base_env.py` + `tinker-atropos/trainer.py`)，但我没有看到从训练出来的 LoRA 权重自动回注主 `AIAgent` 的路径。README 宣称的 "self-improving agent" 技术上指的是 nudge review 回路，不是 RL 权重更新——需要跑一次实际训练才能确认。
+2. **Has hermes's RL loop actually been validated end-to-end?**: the code exists (`environments/hermes_base_env.py` + `tinker-atropos/trainer.py`), but I haven't seen a code path that auto-loads the trained LoRA weights back into the main `AIAgent`. The README's "self-improving agent" technically refers to the nudge review loop, not RL weight updates — a real training run is needed to confirm.
 
-3. **两者实际稳态开销**：静态代码无法给出启动 RAM / 空闲 CPU / 每 agent 常驻内存的真实数字。需要各自起一个空闲 session 跑 1 小时才能量化对比。特别是 **openclaw dreaming 的 deep/REM phase 实际 batch 跑时的 token 消耗与延迟** 值得实测。
+3. **Actual steady-state overhead**: static code cannot give you startup RAM / idle CPU / per-agent resident memory. You'd need to run each with an idle session for an hour to quantify the comparison. In particular, **openclaw dreaming's actual token cost and latency during deep/REM phase batches** deserves empirical measurement.
 
-4. **消息路由在 openclaw 里的细节**：`routing/resolve-route.ts` / `session-key.ts` / `account-id.ts` 体量不小，我只读了接口没深入；hermes 的 `build_session_key` 看得比较深。
+4. **Message routing details in openclaw**: `routing/resolve-route.ts` / `session-key.ts` / `account-id.ts` are substantial code; I only read their interfaces, not their depths. hermes's `build_session_key` was examined more thoroughly.
 
-5. **openclaw 的 Swift/Kotlin 侧代码质量**：apps/ 下有 95K LOC 的 Swift+Kotlin 代码没读过。TLS pinning 实现细节、pairing UI 流程、iOS 后台任务限制都值得追查。macOS MLX Talk Mode 的实际延迟和识别率也没测。
+5. **openclaw's Swift/Kotlin code quality**: apps/ has 95K LOC of Swift+Kotlin code I haven't read. TLS pinning implementation details, pairing UI flows, and iOS background task limits are all worth investigating. macOS MLX Talk Mode's actual latency and recognition accuracy also untested.
 
-6. **hermes 的 Holographic 记忆后端实际效果**：1,777 LOC 的 HRR 实现很学院派，但没有 benchmark 说明它相比标准向量存储的召回 / 泛化优劣。
+6. **Practical effectiveness of hermes's Holographic memory backend**: 1,777 LOC of HRR is academically interesting but there are no benchmarks comparing it to standard vector storage on recall / generalization.
 
-7. **两者在多 agent 协作上的差异**：hermes 有 `delegate_task` 同进程 subagent + `IterationBudget` 共享；openclaw 有 `sessions_list / sessions_send / sessions_history` 工具 + **Active Memory 子 agent 作为默认前置阶段**——这两条路径的 trade-off 没有在本报告深入。
+7. **Multi-agent collaboration differences**: hermes has `delegate_task` in-process subagents + shared `IterationBudget`; openclaw has `sessions_list / sessions_send / sessions_history` tools + **Active Memory sub-agent as a default pre-stage** — this report didn't deep-dive into the trade-offs.
 
-8. **报告的 LOC 口径**：hermes 的 375K Python 是一次 find+wc 的结果，不含 MD/YAML/JSON；openclaw 的 935K 用 cloc 精确计了所有语言。严格同口径对比需要对 hermes 也跑一次 cloc。
+8. **LOC measurement methodology**: hermes's 375K Python came from a `find + wc` run excluding MD/YAML/JSON; openclaw's 935K uses `cloc` across all languages. A strictly apples-to-apples comparison would require running `cloc` on hermes too.
 
-9. **Dreaming 的 phase prompt 与 scoring 逻辑**：[dreaming.ts](openclaw/src/memory-host-sdk/dreaming.ts) 只定义 config 常量，实际的 prompt / phase execution / candidate scoring 实现在 `memory-core` 插件里，本报告没有深入。Deep recovery 的"记忆健康分"如何计算（0.35 阈值的语义）未核对。
+9. **Dreaming phase prompts and scoring logic**: [dreaming.ts](openclaw/src/memory-host-sdk/dreaming.ts) only defines config constants — the actual prompt / phase execution / candidate scoring implementations live inside the `memory-core` plugin, which this report did not explore. How the Deep recovery "memory health score" is computed (semantics of the 0.35 threshold) was not verified.
 
-10. **hermes v0.9.0 ContextEngine 实际有谁接入过**：[agent/context_engine.py](agent/context_engine.py) ABC 只给了接口，[plugins/context_engine/](plugins/context_engine/) 目前是空占位。LCM 等第三方实现是否存在、如何 drop-in、与主 compressor 的迁移路径都未知。
+10. **Who's actually building on hermes v0.9.0's ContextEngine?**: [agent/context_engine.py](agent/context_engine.py) ABC just provides the interface, and [plugins/context_engine/](plugins/context_engine/) is an empty placeholder. Whether LCM or other third-party implementations exist, how drop-in works, and what the migration path from the default compressor looks like are all unknown.
 
-11. **hermes Web Dashboard 的实际安全面**：[hermes_cli/web_server.py](hermes_cli/web_server.py) 1,854 行 FastAPI 服务在 localhost 监听，但 OAuth 流 + session TTL + 路径穿越防御的实现细节只看了摘要——**在多用户家庭场景下**（非单纯 localhost）的威胁模型需要核对。
+11. **Security surface of hermes's Web Dashboard**: [hermes_cli/web_server.py](hermes_cli/web_server.py) is 1,854 lines of FastAPI listening on localhost, but the details of OAuth flows + session TTL + path-traversal defense were only skimmed — **the threat model in multi-user family scenarios** (beyond pure localhost) needs auditing.
 
-12. **hermes nudge review 与 openclaw dreaming 的产出质量对比**：理论上 hermes 写 technique，openclaw 写 fact，但两者在"重复话题"和"长期漂移"上的表现完全没实测。**同样的 100 条 session 跑两套回路，输出谁更有价值**是最核心的开放问题。
+12. **Output quality comparison: hermes nudge review vs openclaw dreaming**: in theory hermes writes techniques and openclaw writes facts, but neither's behavior on repeated topics or long-term drift has been empirically measured. **Running the same 100 sessions through both loops and comparing which output is more valuable** is the single most important open question.
 
 ---
 
-_报告结束。如有维度想看更深，可直接 ask——所有事实卡片都带 `file:line` 可回溯。深度解读进一步细节见 [hermes-deep-dive.md](hermes-deep-dive.md) 和 [openclaw-deep-dive.md](openclaw-deep-dive.md)。_
+_End of report. For deeper dives into any dimension, just ask — every fact card comes with a `file:line` pointer. Further detail at [hermes-deep-dive.md](hermes-deep-dive.md) and [openclaw-deep-dive.md](openclaw-deep-dive.md)._
